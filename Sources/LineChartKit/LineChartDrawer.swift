@@ -22,7 +22,12 @@ class LineChartDrawer {
         self.chartView = chartView
     }
     /// 按既定层级依次绘制坐标轴、曲线、标签、参考线和 Tooltip。
-    func draw(layer: CALayer, ctx: CGContext, chartModel: ChartModel, visibleData: [ChartPointModel]) {
+    func draw(
+        layer: CALayer,
+        ctx: CGContext,
+        chartModel: ChartModel,
+        visibleData: [ChartPointModel]
+    ) {
         self.chartModel = chartModel
         self.layer = layer
         drawAxis(layer: layer, ctx: ctx, chartModel: chartModel, data: chartModel.lineModel.pointsShouldDraw)
@@ -35,7 +40,7 @@ class LineChartDrawer {
         drawAxisDataMaxMinLable(layer: layer, ctx: ctx, chartModel: chartModel, data: chartModel.lineModel.pointsShouldDraw)
         drawAxisDataAverageLabel(layer: layer, ctx: ctx, chartModel: chartModel, data: visibleData)
         drawHVLine(layer: layer, ctx: ctx, chartModel: chartModel, data: chartModel.lineModel.pointsShouldDraw)
-        drawItemCircle(layer: layer, ctx: ctx, chartModel: chartModel, data: chartModel.lineModel.pointsShouldDraw)
+        drawSelection(ctx: ctx)
     }
 }
 
@@ -771,6 +776,28 @@ extension LineChartDrawer {
         for verticalLine in chartModel.verticalLines {
             drawVerticalLine(verticalLine, ctx: ctx)
         }
+        drawCenterCrossLine(in: clipRect, ctx: ctx)
+    }
+
+    /// 在绘图区中央绘制垂线和底部同色的正向三角形。
+    private func drawCenterCrossLine(in contentRect: CGRect, ctx: CGContext) {
+        guard contentRect.width > 0, contentRect.height > 0,
+              let color = configureLineStyle(chartModel.xAxisCenterCrossLineStyle, ctx: ctx) else { return }
+
+        let centerX = contentRect.midX
+        let bottom = contentRect.maxY
+        ctx.move(to: CGPoint(x: centerX, y: contentRect.minY))
+        ctx.addLine(to: CGPoint(x: centerX, y: bottom))
+        ctx.strokePath()
+
+        let halfWidth: CGFloat = min(5, contentRect.width * 0.5)
+        let height: CGFloat = min(6, contentRect.height)
+        ctx.setFillColor(color.cgColor)
+        ctx.move(to: CGPoint(x: centerX, y: bottom - height))
+        ctx.addLine(to: CGPoint(x: centerX + halfWidth, y: bottom))
+        ctx.addLine(to: CGPoint(x: centerX - halfWidth, y: bottom))
+        ctx.closePath()
+        ctx.fillPath()
     }
 
     /// 绘制一条水平参考线及其可选标签。
@@ -785,7 +812,7 @@ extension LineChartDrawer {
     private func drawHorizontalLineStroke(_ line: HorizontalLine, y: CGFloat, ctx: CGContext) -> Bool {
         ctx.saveGState()
         defer { ctx.restoreGState() }
-        guard configureLineStyle(line.lineStyle, ctx: ctx) else { return false }
+        guard configureLineStyle(line.lineStyle, ctx: ctx) != nil else { return false }
         ctx.move(to: CGPoint(x: chartModel.chartContentInsert.left, y: y))
         ctx.addLine(to: CGPoint(x: layer.bounds.width - chartModel.chartContentInsert.right, y: y))
         ctx.strokePath()
@@ -851,28 +878,28 @@ extension LineChartDrawer {
 
     /// 绘制一条裁剪在内容区域内的垂直参考线。
     private func drawVerticalLine(_ line: VerticalLine, ctx: CGContext) {
-        guard configureLineStyle(line.lineStyle, ctx: ctx) else { return }
+        guard configureLineStyle(line.lineStyle, ctx: ctx) != nil else { return }
         let x = ptPointFromPoint(point: .init(x: line.x, y: 0)).x
         ctx.move(to: CGPoint(x: x, y: chartModel.chartContentInsert.top))
         ctx.addLine(to: CGPoint(x: x, y: layer.bounds.height - chartModel.chartContentInsert.bottom))
         ctx.strokePath()
     }
 
-    /// 将实线或虚线样式应用到上下文，并返回是否需要描边。
-    private func configureLineStyle(_ style: LineStyle, ctx: CGContext) -> Bool {
+    /// 将线条样式应用到上下文，并返回绘制颜色。
+    private func configureLineStyle(_ style: LineStyle, ctx: CGContext) -> UIColor? {
         switch style {
         case .line(let width, let color):
             ctx.setLineWidth(width)
             ctx.setStrokeColor(color.cgColor)
             ctx.setLineDash(phase: 0, lengths: [])
-            return true
+            return color
         case .dashLine(let width, let color, let lengths):
             ctx.setLineWidth(width)
             ctx.setStrokeColor(color.cgColor)
             ctx.setLineDash(phase: 0, lengths: lengths)
-            return true
+            return color
         case .none:
-            return false
+            return nil
         }
     }
 }
@@ -881,11 +908,11 @@ extension LineChartDrawer {
 
 extension LineChartDrawer {
 
-    /// 绘制当前选中数据点的圆点、引导线和 Tooltip。
-    func drawItemCircle(layer:CALayer,ctx:CGContext,chartModel:ChartModel,data:[ChartPointModel]){
-        guard  let item = data.first(where: {$0.style != .normal}) else{return}
-        guard case let .circle(radius ,width ,color) =  item.style else{return}
-        let point = ptPointFromPoint(point: .init(x: item.x, y: item.y))
+    /// 由选中数据模型的样式和详情标记决定绘制内容。
+    private func drawSelection(ctx: CGContext) {
+        guard let item = chartModel.lineModel.pointsShouldDraw.first(where: { $0.style != .normal }),
+              case let .circle(radius, width, color) = item.style else { return }
+        let point = ptPointFromPoint(point: CGPoint(x: item.x, y: item.y))
         guard isInsideChartContent(point) else { return }
 
         if item.dataType == .data {
@@ -897,10 +924,10 @@ extension LineChartDrawer {
                 defaultColor: color,
                 ctx: ctx
             )
-            drawDataTooltip(item: item, ctx: ctx)
-            return
+            if item.showsSelectionTooltip { drawDataTooltip(item: item, ctx: ctx) }
+        } else if item.showsSelectionTooltip {
+            drawGapTooltip(item: item, ctx: ctx)
         }
-        drawGapTooltip(item: item, ctx: ctx)
     }
 
     /// 判断绘制点是否位于图表内容区域内。
@@ -913,7 +940,7 @@ extension LineChartDrawer {
             point.y <= bottom
     }
 
-    /// 绘制选中数据点的高亮圆、竖向引导线和数据 Tooltip。
+    /// 绘制选中数据点的高亮圆及可选引导线。
     private func drawSelectedDataIndicator(
         item: ChartPointModel,
         point: CGPoint,
@@ -939,7 +966,9 @@ extension LineChartDrawer {
             fillColor: fillColor,
             ctx: ctx
         )
-        drawSelectionGuideLine(atX: point.x, color: guideColor, ctx: ctx)
+        if item.showsSelectionTooltip {
+            drawSelectionGuideLine(atX: point.x, color: guideColor, ctx: ctx)
+        }
     }
 
     /// 绘制选中点的外圈与内圈。

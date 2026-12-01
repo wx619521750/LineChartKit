@@ -17,6 +17,26 @@ import UIKit
     public var topAxisLineStyle:LineStyle = .none
     //底部轴线类型
     public var bottomAxisLineStyle:LineStyle = .none
+    /// 绘图区中央的垂直参考线。设置为实线或虚线后启用中心选点及对齐。
+    public var xAxisCenterCrossLineStyle: LineStyle = .none {
+        didSet {
+            switch (oldValue, xAxisCenterCrossLineStyle) {
+            case (.none, .none):
+                break
+            case (.none, _):
+                selectedItem = nil
+            case (_, .none):
+                selectedItem = lineModel.points.first { $0.style != .normal }
+            default:
+                break
+            }
+        }
+    }
+
+    var hasCenterCrossLine: Bool {
+        if case .none = xAxisCenterCrossLineStyle { return false }
+        return true
+    }
     //左部轴线类型
     public var leftAxisLineStyle:LineStyle = .none
     //右部轴线类型
@@ -80,8 +100,8 @@ import UIKit
     public var maxX:CGFloat = 0
     public var minY:CGFloat = 0
     public var maxY:CGFloat = 0
-    //保存当前点击的图标数据
-    public var tapedItem:ChartPointModel?
+    /// 当前点击选中或由中线选中的点。
+    public var selectedItem: ChartPointModel?
     //是否自适应y轴范围
     public var yRangeType:YRangeType = .fixed(min: 19, max: 100)
     //是否自适应y轴范围
@@ -204,6 +224,8 @@ public class horizontalEmptyAreaModel{
     public enum Style:Equatable {
         case normal
         case circle(radius:CGFloat,width:CGFloat,color:UIColor)
+
+        static let selection: Self = .circle(radius: 8, width: 2, color: .gray)
         public static func == (lhs: Style, rhs: Style) -> Bool {
             switch (lhs, rhs) {
             case (.normal, .normal):
@@ -225,6 +247,8 @@ public class horizontalEmptyAreaModel{
     public var detailColor:UIColor = .white
     public var canTouch:Bool = false
     public var style:Style = .normal
+    /// 控制选中点的详情框及其引导线。
+    public var showsSelectionTooltip = true
 
     public var gapLeft:Double = 0
     public var gapRight:Double = 0
@@ -233,6 +257,21 @@ public class horizontalEmptyAreaModel{
         self.y = y
     }
     public init() {
+    }
+
+    /// 为绘制列表单独设置选中样式，保留原始数据点的属性。
+    func copyForDrawing(style: Style, showsSelectionTooltip: Bool) -> ChartPointModel {
+        let point = ChartPointModel(x: x, y: y)
+        point.dataType = dataType
+        point.detailSize = detailSize
+        point.detailFont = detailFont
+        point.detailColor = detailColor
+        point.canTouch = canTouch
+        point.style = style
+        point.showsSelectionTooltip = showsSelectionTooltip
+        point.gapLeft = gapLeft
+        point.gapRight = gapRight
+        return point
     }
 }
 //横向背景颜色
@@ -430,7 +469,10 @@ public extension ChartModel{
         verticalAxisFullFrame   = false
         bottomGraduationStepType = .dateAdapt
         gapStyle = .distance(7200)
-        XRangeType              = .distaceByNow(3600*24*365)
+        XRangeType              = .limitedByData
+        xAxisCenterCrossLineStyle = .line(width: 1, color: .red)
+        xAxisCenterCrossLineStyle = .none
+
     }
 
     private func setupTemperatureStyle() {
@@ -458,7 +500,7 @@ public extension ChartModel{
         bottomGraduationType          = .none
         bottomGraduationStepType = .dateAdapt
         gapStyle = .distance(7200)
-        XRangeType              = .distaceByNow(3600*24*365)
+        XRangeType              = .limitedByData
     }
 
     private func setupHumidityStyle() {
@@ -487,7 +529,7 @@ public extension ChartModel{
         bottomGraduationType          = .none
         bottomGraduationStepType = .dateAdapt
         gapStyle = .distance(7200)
-        XRangeType              = .distaceByNow(3600*24*365)
+        XRangeType              = .limitedByData
     }
 }
 

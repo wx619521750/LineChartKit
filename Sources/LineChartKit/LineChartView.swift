@@ -56,14 +56,23 @@ import UIKit
     private var tempMaxX:CGFloat = 0
     //用于保存手势的临时位置
     private var pinchLocation:CGPoint = .zero
-    //标记是否正在拖动tapedItem
+    // 标记是否正在拖动选中点的文本框
     private var isLabelPaning = false
     // 模拟 UIScrollView 横向减速效果
-    private var decelerationDisplayLink: CADisplayLink?
+    private var horizontalMotionDisplayLink: CADisplayLink?
     private var decelerationVelocityX: CGFloat = 0
     private var lastDecelerationTimestamp: CFTimeInterval = 0
     private let decelerationStartVelocityThreshold: CGFloat = 120
     private let decelerationStopVelocityThreshold: CGFloat = 5
+    private var centerSnap: CenterSnap?
+
+    private struct CenterSnap {
+        let startMinX: CGFloat
+        let startMaxX: CGFloat
+        let offset: CGFloat
+        let startTime: CFTimeInterval
+        static let duration: CFTimeInterval = 0.3
+    }
     // 采样缓存覆盖当前窗口及左右各一屏，平移期间复用同一批采样点。
     private var sampledPointsCache: [ChartPointModel] = []
     private var samplingCacheMinX: CGFloat?
@@ -90,9 +99,9 @@ import UIKit
         super.draw(rect)
     }
 
-    /// 用户开始直接触摸时停止仍在运行的惯性动画。
+    /// 用户开始直接触摸时停止正在运行的惯性或对齐动画。
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        stopDeceleration()
+        stopHorizontalMotion()
         super.touchesBegan(touches, with: event)
     }
 
@@ -111,7 +120,7 @@ import UIKit
 
     /// 视图释放前停止 CADisplayLink，避免惯性回调继续触发。
     deinit {
-        stopDeceleration()
+        stopHorizontalMotion()
     }
 
     /// 仅允许水平方向明显大于垂直方向的拖动手势开始识别。
@@ -147,6 +156,7 @@ extension LineChartView {
 
     /// 排序原始数据、初始化显示范围并通知相关代理。
     func dealData(){
+        if centerSnap != nil { stopHorizontalMotion() }
         let xs = chartModel.lineModel.points.map { $0.x }
         let now = Date().timeIntervalSince1970
         //xRangeType = .distaceByNow的时候，数据超出当前时间，初始拖动会闪动，考虑到数据一般不会超出当前时间，暂不修改
@@ -171,7 +181,29 @@ extension LineChartView {
         if case .distance = chartModel.gapStyle {
             addGapModel()
         }
+        markCenterSelectionForDrawing(using: visibleData)
         return visibleData
+    }
+
+    private func markCenterSelectionForDrawing(using visibleData: [ChartPointModel]) {
+        guard chartModel.hasCenterCrossLine else { return }
+        let lineModel = chartModel.lineModel
+        let selectedPoint = nearestCenterPoint(in: visibleData).flatMap { point in
+            (chartModel.minX...chartModel.maxX).contains(point.x) ? point : nil
+        }
+        let selection = selectedPoint?.copyForDrawing(style: .selection, showsSelectionTooltip: false)
+        chartModel.selectedItem = selection
+        insertIfMissing(selectedPoint, into: &lineModel.pointsShouldDraw)
+
+        // 中线模式只在绘制列表里标记选中点，保留原始点的点击状态。
+        for index in lineModel.pointsShouldDraw.indices {
+            let point = lineModel.pointsShouldDraw[index]
+            if let selection, point === selectedPoint {
+                lineModel.pointsShouldDraw[index] = selection
+            } else if point.style != .normal {
+                lineModel.pointsShouldDraw[index] = point.copyForDrawing(style: .normal, showsSelectionTooltip: false)
+            }
+        }
     }
 
     /// 获取当前 X 轴窗口内的数据，并为平滑曲线保留额外参考点。
@@ -254,8 +286,8 @@ extension LineChartView {
     /// 清空 Gap 数据，并取消已经失效的 Gap 选中项。
     private func clearGapData() {
         chartModel.lineModel.emptyAreas.removeAll()
-        guard chartModel.tapedItem?.dataType == .gap else { return }
-        chartModel.tapedItem = nil
+        guard chartModel.selectedItem?.dataType == .gap else { return }
+        chartModel.selectedItem = nil
     }
 
     /// 找出相邻点 X 距离超过阈值的区间并转换为 Gap 模型。
@@ -286,8 +318,9 @@ extension LineChartView {
             model.y = chartModel.maxY
             model.gapLeft = arer.left
             model.gapRight = arer.right
-            if chartModel.tapedItem?.dataType == .gap&&model.x == chartModel.tapedItem?.x{
-                model.style = chartModel.tapedItem?.style ?? .normal
+            if let selected = chartModel.selectedItem, selected.dataType == .gap, model.x == selected.x {
+                model.style = selected.style
+                model.showsSelectionTooltip = selected.showsSelectionTooltip
             }
             chartModel.lineModel.pointsShouldDraw.append(model)
         }
@@ -305,7 +338,7 @@ extension LineChartView {
         samplingSourceLastIdentifier = nil
     }
 
-    /// 返回当前可视范围对应的缓存采样点，并补回未被采样选中的 Tooltip 数据点。
+    /// 截取可视范围的采样点，并补回需要高亮的原始数据点。
     private func sampledVisibleData(preservingPointsFrom visibleData: [ChartPointModel]) -> [ChartPointModel] {
         ensureSamplingCache()
         guard !sampledPointsCache.isEmpty else { return visibleData }
@@ -314,13 +347,13 @@ extension LineChartView {
             in: chartModel.minX...chartModel.maxX,
             from: sampledPointsCache
         )
-        guard let selectedItem = chartModel.tapedItem,
-              selectedItem.dataType == .data,
-              selectedItem.style != .normal,
-              visibleData.contains(where: { $0 === selectedItem }),
-              !result.contains(where: { $0 === selectedItem }) else { return result }
-        let insertionIndex = lowerBoundIndex(for: selectedItem.x, in: result)
-        result.insert(selectedItem, at: insertionIndex)
+        if !chartModel.hasCenterCrossLine,
+           let selectedItem = chartModel.selectedItem,
+           selectedItem.dataType == .data,
+           selectedItem.style != .normal,
+           visibleData.contains(where: { $0 === selectedItem }) {
+            insertIfMissing(selectedItem, into: &result)
+        }
         return result
     }
 
@@ -513,6 +546,7 @@ extension LineChartView {
     ///   - min: 最小X
     ///   - max: 最大X
     public func changeXRange(min:Double,max:Double){
+        if centerSnap != nil { stopHorizontalMotion() }
         updateXRange(min: min, max: max, isUserInteraction: false)
     }
 
@@ -533,16 +567,27 @@ extension LineChartView {
 
     /// 根据配置集中约束 X 轴范围，外部设置、拖动和缩放共用同一套边界。
     private func constrainedXRange(min: Double, max: Double) -> (min: CGFloat, max: CGFloat) {
+        let padding = centerRangePadding(forWidth: max - min)
+        guard let bounds = xRangeBounds(centerPadding: padding) else { return (min, max) }
+        return (Swift.max(min, bounds.min), Swift.min(max, bounds.max))
+    }
+
+    /// 允许窗口在边界外留半屏，让首尾可选点也能与中线对齐。
+    private func centerRangePadding(forWidth width: CGFloat) -> CGFloat {
+        chartModel.hasCenterCrossLine ? max(0, width * 0.5) : 0
+    }
+
+    private func xRangeBounds(centerPadding: CGFloat = 0) -> (min: CGFloat, max: CGFloat)? {
         switch chartModel.XRangeType {
         case .unlimited:
-            return (CGFloat(min), CGFloat(max))
+            return nil
         case .limitedByData:
-            let dataMin = chartModel.lineModel.points.first?.x ?? min
-            let dataMax = chartModel.lineModel.points.last?.x ?? max
-            return (CGFloat(Swift.max(min, dataMin)), CGFloat(Swift.min(max, dataMax)))
+            guard let first = chartModel.lineModel.points.first,
+                  let last = chartModel.lineModel.points.last else { return nil }
+            return (first.x - centerPadding, last.x + centerPadding)
         case .distaceByNow(let distance):
             let now = Date().timeIntervalSince1970
-            return (CGFloat(Swift.max(min, now - distance)), CGFloat(Swift.min(max, now)))
+            return (now - distance - centerPadding, now + centerPadding)
         }
     }
 
@@ -558,6 +603,7 @@ extension LineChartView {
     }
     /// 切换日期模式，并按该模式更新当前显示时间跨度。
     public func changeDateMode(mode:DateMode){
+        if centerSnap != nil { stopHorizontalMotion() }
         chartModel.dateMode = mode
         switch chartModel.dateMode {
         case .hour:
@@ -607,18 +653,20 @@ extension LineChartView {
     }
     ///处理点击事件
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
-        stopDeceleration()
+        stopHorizontalMotion()
+        guard !chartModel.hasCenterCrossLine else { return }
         let location = gesture.location(in: self)
-        guard !dismissTapedItemIfNeeded(at: location) else { return }
+        guard !dismissSelectedItemIfNeeded(at: location) else { return }
         selectNearestItem(at: location)
     }
 
     /// 点击落在当前 Tooltip 内时取消选中并返回 true。
-    private func dismissTapedItemIfNeeded(at location: CGPoint) -> Bool {
-        guard let item = chartModel.tapedItem, item.style != .normal else { return false }
-        guard tapedItemDetailFrame(item).contains(location) else { return false }
+    private func dismissSelectedItemIfNeeded(at location: CGPoint) -> Bool {
+        guard let item = chartModel.selectedItem, item.style != .normal,
+              item.showsSelectionTooltip else { return false }
+        guard selectedItemDetailFrame(item).contains(location) else { return false }
         item.style = .normal
-        chartModel.tapedItem = nil
+        chartModel.selectedItem = nil
         setNeedsDisplay()
         return true
     }
@@ -627,14 +675,14 @@ extension LineChartView {
     private func selectNearestItem(at location: CGPoint) {
         let dataPoint = dataPointFromPointInView(point: location)
         let item = nearestItem(in: chartModel.lineModel.pointsShouldDraw, to: dataPoint.x)
-        chartModel.tapedItem?.style = .normal
-        chartModel.tapedItem = item
-        chartModel.tapedItem?.style = .circle(radius: 8, width: 2, color: .gray)
+        chartModel.selectedItem?.style = .normal
+        chartModel.selectedItem = item
+        chartModel.selectedItem?.style = .selection
         setNeedsDisplay()
     }
 
     /// 计算指定选中项对应 Tooltip 的实际视图区域。
-    private func tapedItemDetailFrame(_ item: ChartPointModel) -> CGRect {
+    private func selectedItemDetailFrame(_ item: ChartPointModel) -> CGRect {
         let center = drawer.deteminItemDetailCenter(item: item)
         return CGRect(
             x: center.x - item.detailSize.width * 0.5,
@@ -659,6 +707,62 @@ extension LineChartView {
         return items.filter({$0.dataType == .data}).min {
             abs($0.x - x) < abs($1.x - x)
         }
+    }
+}
+
+// MARK: - Center Cross Line
+
+extension LineChartView {
+
+    /// 在已按 X 排序的原始点中查找中线两侧最近的有效数据点。
+    private func nearestCenterPoint(in points: [ChartPointModel]) -> ChartPointModel? {
+        let width = chartModel.maxX - chartModel.minX
+        let insets = chartModel.chartContentInsert
+        guard chartModel.hasCenterCrossLine, width.isFinite, width > 0,
+              let firstX = points.first?.x, let lastX = points.last?.x,
+              bounds.width > insets.left + insets.right,
+              bounds.height > insets.top + insets.bottom else { return nil }
+
+        let centerX = chartModel.minX + width * 0.5
+        var first = 0
+        var end = points.count
+        if case .distaceByNow = chartModel.XRangeType, let limits = xRangeBounds() {
+            if firstX < limits.min { first = lowerBoundIndex(for: limits.min, in: points) }
+            if lastX > limits.max { end = upperBoundIndex(for: limits.max, in: points) }
+            guard first < end else { return nil }
+        }
+
+        let split = min(max(lowerBoundIndex(for: centerX, in: points), first), end)
+        var left = split - 1
+        var right = split
+        while left >= first, points[left].dataType != .data { left -= 1 }
+        while right < end, points[right].dataType != .data { right += 1 }
+        guard left >= first else { return right < end ? points[right] : nil }
+        guard right < end else { return points[left] }
+        return centerX - points[left].x <= points[right].x - centerX ? points[left] : points[right]
+    }
+
+    /// 惯性自然结束或未启动时，从当前范围平滑移动到选中点。
+    private func startCenterSnap() {
+        // 手势结束可能早于下一帧绘制；用最终范围找点，空白窗口也能对齐到相邻数据。
+        guard let point = nearestCenterPoint(in: chartModel.lineModel.points) else { return }
+        let minX = chartModel.minX
+        let maxX = chartModel.maxX
+        let offset = point.x - (minX + (maxX - minX) * 0.5)
+        guard offset != 0 else { return }
+        centerSnap = CenterSnap(startMinX: minX, startMaxX: maxX, offset: offset, startTime: CACurrentMediaTime())
+        startHorizontalMotion()
+    }
+
+    private func updateCenterSnap(_ snap: CenterSnap, at timestamp: CFTimeInterval) {
+        guard chartModel.hasCenterCrossLine else {
+            stopHorizontalMotion()
+            return
+        }
+        let progress = min(max((timestamp - snap.startTime) / CenterSnap.duration, 0), 1)
+        let distance = snap.offset * (1 - pow(1 - progress, 3))
+        if progress == 1 { stopHorizontalMotion() }
+        changeXRangeByUserInteraction(min: snap.startMinX + distance, max: snap.startMaxX + distance)
     }
 }
 
@@ -694,12 +798,14 @@ extension LineChartView {
 
     /// 开始拖动时判断本次手势操作 Tooltip 还是平移图表。
     private func beginPan(_ gesture: UIPanGestureRecognizer) {
-        stopDeceleration()
-        guard let item = chartModel.tapedItem, item.style != .normal else {
+        stopHorizontalMotion()
+        guard !chartModel.hasCenterCrossLine,
+              let item = chartModel.selectedItem,
+              item.style != .normal, item.showsSelectionTooltip else {
             isLabelPaning = false
             return
         }
-        isLabelPaning = tapedItemDetailFrame(item).contains(gesture.location(in: self))
+        isLabelPaning = selectedItemDetailFrame(item).contains(gesture.location(in: self))
     }
 
     /// 拖动过程中更新 Tooltip 选中项或移动图表可视范围。
@@ -713,7 +819,7 @@ extension LineChartView {
         _ = shiftVisibleRange(by: dataOffsetFromViewTranslation(translation.x))
     }
 
-    /// 结束图表拖动后按配置启动惯性滑动。
+    /// 结束图表拖动后按配置启动惯性，或者直接对齐中线。
     private func endPan(_ gesture: UIPanGestureRecognizer) {
         let wasPanningLabel = isLabelPaning
         isLabelPaning = false
@@ -724,7 +830,7 @@ extension LineChartView {
     /// 取消拖动状态并立即停止惯性滑动。
     private func cancelPan() {
         isLabelPaning = false
-        stopDeceleration()
+        stopHorizontalMotion()
     }
 
     /// 安装用于缩放 X 轴范围的 Pinch 手势。
@@ -754,7 +860,7 @@ extension LineChartView {
 
     /// 记录缩放锚点和手势开始时的 X 轴范围。
     private func beginPinch(_ gesture: UIPinchGestureRecognizer) {
-        stopDeceleration()
+        stopHorizontalMotion()
         isPinchingChart = true
         pinchLocation = gesture.location(in: self)
         tempMaxX = chartModel.maxX
@@ -816,33 +922,12 @@ extension LineChartView {
         let newMinX = chartModel.minX - dataOffset
         let newMaxX = chartModel.maxX - dataOffset
 
-        switch chartModel.XRangeType {
-        case .unlimited:
+        let padding = centerRangePadding(forWidth: chartModel.maxX - chartModel.minX)
+        guard let bounds = xRangeBounds(centerPadding: padding) else {
             changeXRangeByUserInteraction(min: newMinX, max: newMaxX)
             return true
-        case .limitedByData:
-            return shiftRangeWithinDataBounds(newMinX: newMinX, newMaxX: newMaxX)
-        case .distaceByNow(let distance):
-            let now = Date().timeIntervalSince1970
-            return shiftRange(
-                newMinX: newMinX,
-                newMaxX: newMaxX,
-                lowerBound: now - distance,
-                upperBound: now
-            )
         }
-    }
-
-    /// 将待移动范围限制在首尾数据点之间。
-    private func shiftRangeWithinDataBounds(newMinX: CGFloat, newMaxX: CGFloat) -> Bool {
-        let lowerBound = chartModel.lineModel.points.first?.x ?? newMinX
-        let upperBound = chartModel.lineModel.points.last?.x ?? newMaxX
-        return shiftRange(
-            newMinX: newMinX,
-            newMaxX: newMaxX,
-            lowerBound: lowerBound,
-            upperBound: upperBound
-        )
+        return shiftRange(newMinX: newMinX, newMaxX: newMaxX, lowerBound: bounds.min, upperBound: bounds.max)
     }
 
     /// 在给定上下边界内移动范围，越界时吸附到对应边界。
@@ -875,27 +960,35 @@ extension LineChartView {
 
     /// 使用手指离开时的速度启动横向惯性滑动。
     private func startDeceleration(with velocityX: CGFloat) {
-        stopDeceleration()
-        guard chartModel.enableDeceleration else { return }
-        // 过滤手指离开瞬间的轻微抖动，避免出现非预期的小惯性位移
-        guard abs(velocityX) > decelerationStartVelocityThreshold else { return }
+        stopHorizontalMotion()
+        guard chartModel.enableDeceleration, abs(velocityX) > decelerationStartVelocityThreshold else {
+            startCenterSnap()
+            return
+        }
         decelerationVelocityX = velocityX
-        lastDecelerationTimestamp = 0
-        let displayLink = CADisplayLink(target: self, selector: #selector(handleDecelerationTick(_:)))
-        displayLink.add(to: .main, forMode: .common)
-        decelerationDisplayLink = displayLink
+        startHorizontalMotion()
     }
 
-    /// 停止惯性计时器并清空当前减速状态。
-    private func stopDeceleration() {
-        decelerationDisplayLink?.invalidate()
-        decelerationDisplayLink = nil
+    private func startHorizontalMotion() {
+        let displayLink = CADisplayLink(target: self, selector: #selector(handleHorizontalMotionTick(_:)))
+        displayLink.add(to: .main, forMode: .common)
+        horizontalMotionDisplayLink = displayLink
+    }
+
+    /// 停止当前惯性或对齐动画。
+    private func stopHorizontalMotion() {
+        horizontalMotionDisplayLink?.invalidate()
+        horizontalMotionDisplayLink = nil
         decelerationVelocityX = 0
         lastDecelerationTimestamp = 0
+        centerSnap = nil
     }
 
-    /// 在每一帧根据速度移动范围并按系统减速率衰减速度。
-    @objc private func handleDecelerationTick(_ displayLink: CADisplayLink) {
+    @objc private func handleHorizontalMotionTick(_ displayLink: CADisplayLink) {
+        if let centerSnap {
+            updateCenterSnap(centerSnap, at: displayLink.targetTimestamp)
+            return
+        }
         if lastDecelerationTimestamp == 0 {
             lastDecelerationTimestamp = displayLink.timestamp
             return
@@ -905,11 +998,13 @@ extension LineChartView {
         lastDecelerationTimestamp = displayLink.timestamp
 
         let didMove = shiftVisibleRange(by: dataOffsetFromViewTranslation(decelerationVelocityX * CGFloat(deltaTime)))
+        guard displayLink === horizontalMotionDisplayLink else { return }
+
         let rate = CGFloat(pow(Double(UIScrollView.DecelerationRate.normal.rawValue), deltaTime * 1000))
         decelerationVelocityX *= rate
-
         if !didMove || abs(decelerationVelocityX) < decelerationStopVelocityThreshold {
-            stopDeceleration()
+            stopHorizontalMotion()
+            startCenterSnap()
         }
     }
 
