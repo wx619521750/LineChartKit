@@ -22,7 +22,7 @@ class LineChartDrawer {
         self.chartView = chartView
     }
     /// 按既定层级依次绘制坐标轴、曲线、标签、参考线和 Tooltip。
-    func draw(layer:CALayer,ctx:CGContext,chartModel:ChartModel){
+    func draw(layer: CALayer, ctx: CGContext, chartModel: ChartModel, visibleData: [ChartPointModel]) {
         self.chartModel = chartModel
         self.layer = layer
         drawAxis(layer: layer, ctx: ctx, chartModel: chartModel, data: chartModel.lineModel.pointsShouldDraw)
@@ -33,6 +33,7 @@ class LineChartDrawer {
         drawAxisLable(layer: layer, ctx: ctx, chartModel: chartModel, data: chartModel.lineModel.pointsShouldDraw)
         drawAxisMaxMinLable(layer: layer, ctx: ctx, chartModel: chartModel, data: chartModel.lineModel.pointsShouldDraw)
         drawAxisDataMaxMinLable(layer: layer, ctx: ctx, chartModel: chartModel, data: chartModel.lineModel.pointsShouldDraw)
+        drawAxisDataAverageLabel(layer: layer, ctx: ctx, chartModel: chartModel, data: visibleData)
         drawHVLine(layer: layer, ctx: ctx, chartModel: chartModel, data: chartModel.lineModel.pointsShouldDraw)
         drawItemCircle(layer: layer, ctx: ctx, chartModel: chartModel, data: chartModel.lineModel.pointsShouldDraw)
     }
@@ -810,10 +811,10 @@ extension LineChartDrawer {
                 font: font,
                 ctx: ctx
             )
-        case .right(let color, let font, _):
+        case .right(let color, let font, let offset):
             drawHorizontalLineLabel(
                 line,
-                x: point.x,
+                x: layer.bounds.width - chartModel.chartContentInsert.right + (offset ?? 0),
                 anchor: .minxcentery,
                 color: color,
                 font: font,
@@ -1120,8 +1121,12 @@ extension LineChartDrawer {
     private func bottomAxisLabels() -> [(value: CGFloat, text: String)] {
         switch chartModel.bottomGraduationStepType {
         case .dateAdapt:
-            let result = getDateAdaptStamps()
-            return result.0.map {
+            let result = chartView.delegate?.lineChartViewDateAdaptStamps?(
+                chartView: chartView,
+                minX: chartModel.minX,
+                maxX: chartModel.maxX
+            ) ?? getDateAdaptStamps()
+            return result.stamps.map {
                 ($0, LineChartDateFormatter.string(from: $0, format: result.format))
             }
         case .seprateCountWithAllData(let count):
@@ -1381,8 +1386,8 @@ extension LineChartDrawer {
         }
     }
     
-    /// 按当前日期模式生成自适应时间刻度及对应格式。
-    func getDateAdaptStamps()->([TimeInterval],format:String){
+    /// 根据当前可视时间范围生成默认的自适应日期刻度。
+    func getDateAdaptStamps() -> DateAdaptStampsModel {
         var stamps = [TimeInterval]()
         let range = chartModel.maxX - chartModel.minX
         var dateFormat = "HH:mm"
@@ -1421,7 +1426,7 @@ extension LineChartDrawer {
             stamps = alignedTimestamps(start: chartModel.minX, end: chartModel.maxX, step: .months(Int(count)))
             dateFormat = "MMM"
         }
-        return (stamps,dateFormat)
+        return DateAdaptStampsModel(stamps: stamps, format: dateFormat)
     }
     
     /// 绘制坐标轴当前显示范围的首尾最大最小值标签。
@@ -1603,6 +1608,66 @@ extension LineChartDrawer {
     
 
     
+    /// 绘制当前可视数据平均值；标签保持在平均值对应的真实 Y，不参与最大最小值避让。
+    private func drawAxisDataAverageLabel(layer: CALayer, ctx: CGContext, chartModel: ChartModel, data: [ChartPointModel]) {
+        let visibleData = data.filter {
+            $0.x >= chartModel.minX && $0.x <= chartModel.maxX && $0.dataType == .data
+        }
+        guard !visibleData.isEmpty else { return }
+        let average = visibleData.map(\.y).reduce(0, +) / CGFloat(visibleData.count)
+        let lineY = ptPointFromPoint(point: .init(x: 0, y: average)).y
+        let padding = UIEdgeInsets.zero
+
+        switch chartModel.rightAxisDataAvarageStyle {
+        case .left(let color, let font, let offset):
+            let x = layer.bounds.width-chartModel.chartContentInsert.right+(offset ?? 0)
+            let text = chartView.delegate?.lineChartViewRightAxisDataAverageFormatStr?(
+                chartView: chartView,
+                value: average,
+                color: color,
+                font: font
+            ) ?? NSAttributedString(
+                string: String(format: "%.1f", average),
+                attributes: [.foregroundColor: color, .font: font]
+            )
+            UIGraphicsPushContext(ctx)
+            let size = drawText(text, point: CGPoint(x: x, y: lineY), anchor: .maxxcentery, backgroundColor: .white.withAlphaComponent(0.8), cornerRadius: 0, padding: padding)
+            UIGraphicsPopContext()
+            ctx.saveGState()
+            ctx.setLineWidth(1)
+            ctx.setStrokeColor(UIColor(white: 0.77, alpha: 0.5).cgColor)
+            ctx.setLineDash(phase: 0, lengths: [6, 3])
+            ctx.move(to: CGPoint(x: chartModel.chartContentInsert.left, y: lineY))
+            ctx.addLine(to: CGPoint(x: x-size.width, y: lineY))
+            ctx.strokePath()
+            ctx.restoreGState()
+        case .right(let color, let font, let offset):
+            let x = layer.bounds.width-chartModel.chartContentInsert.right+(offset ?? 0)
+            let text = chartView.delegate?.lineChartViewRightAxisDataAverageFormatStr?(
+                chartView: chartView,
+                value: average,
+                color: color,
+                font: font
+            ) ?? NSAttributedString(
+                string: String(format: "%.1f", average),
+                attributes: [.foregroundColor: color, .font: font]
+            )
+            UIGraphicsPushContext(ctx)
+            drawText(text, point: CGPoint(x: x, y: lineY), anchor: .minxcentery, backgroundColor: .white.withAlphaComponent(0.8), cornerRadius: 0, padding: padding)
+            UIGraphicsPopContext()
+            ctx.saveGState()
+            ctx.setLineWidth(1)
+            ctx.setStrokeColor(UIColor(white: 0.77, alpha: 0.5).cgColor)
+            ctx.setLineDash(phase: 0, lengths: [6, 3])
+            ctx.move(to: CGPoint(x: chartModel.chartContentInsert.left, y: lineY))
+            ctx.addLine(to: CGPoint(x: layer.bounds.width-chartModel.chartContentInsert.right, y: lineY))
+            ctx.strokePath()
+            ctx.restoreGState()
+        default:
+            break
+        }
+    }
+
     /// 计算右侧数据最值标签避免越界和互相重叠后的 Y 坐标。
     func rightAxisDataMaxMinDrawY(visibleData:[ChartPointModel], font:UIFont,insert:UIEdgeInsets,distance:Double)->(Double,Double){
         let strSize = NSAttributedString(string: "00.00", attributes: [.font:font]).size()
@@ -1984,17 +2049,13 @@ extension LineChartDrawer{
         step: TimeIntervalStep,
         calendar: Calendar = .current
     ) -> [TimeInterval] {
-        guard start < end else { return [] }
-        var startDate = Date()
-        var endDate = Date()
-        if chartModel.horizontalAxisFullFrame{
-            startDate = Date(timeIntervalSince1970: start - (end-start)/(layer.bounds.width-chartModel.chartContentInsert.left-chartModel.chartContentInsert.right)*chartModel.chartContentInsert.left)
-            endDate = Date(timeIntervalSince1970: end+(end-start)/(layer.bounds.width-chartModel.chartContentInsert.left-chartModel.chartContentInsert.right)*chartModel.chartContentInsert.right)
-        }else{
-            startDate = Date(timeIntervalSince1970: start)
-            endDate = Date(timeIntervalSince1970: end)
-        }
-
+        guard start.isFinite, end.isFinite, start < end, step.value > 0 else { return [] }
+        let model = chartView.chartModel
+        let insets = model.chartContentInsert
+        let contentWidth = chartView.bounds.width - insets.left - insets.right
+        let secondsPerPoint = model.horizontalAxisFullFrame && contentWidth > 0 ? (end - start) / contentWidth : 0
+        let startDate = Date(timeIntervalSince1970: start - secondsPerPoint * insets.left)
+        let endDate = Date(timeIntervalSince1970: end + secondsPerPoint * insets.right)
 
         var current: Date?
 
@@ -2060,7 +2121,7 @@ extension LineChartDrawer{
     }
 }
 
-enum TimeIntervalStep {
+public enum TimeIntervalStep {
     case minutes(Int)   // 5、10、30
     case hours(Int)     // 1、2…
     case days(Int)      // 1

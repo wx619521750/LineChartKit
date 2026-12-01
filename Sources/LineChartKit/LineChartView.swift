@@ -20,10 +20,15 @@ import UIKit
     @objc optional func lineChartViewHLineFormatAttributeStr(chartView:LineChartView,y:Double,color:UIColor,font:UIFont)->NSAttributedString
     //回调右侧最值标签 Y 值，同时传入当前标签配置的颜色和字体
     @objc optional func lineChartViewRightAxisDataMaxMinFormatStr(chartView:LineChartView,min:Double,max:Double,color:UIColor,font:UIFont)->MaxMinAttrModel
+    //回调当前可视数据平均值，返回平均值富文本
+    @objc optional func lineChartViewRightAxisDataAverageFormatStr(chartView:LineChartView,value:Double,color:UIColor,font:UIFont)->NSAttributedString
     //回调坐标轴刻度值，同时传入对应方向标签配置的颜色和字体
     @objc optional func lineChartViewAxisGraduationFormatStr(chartView:LineChartView,direction:AxisDirection,value:Double,color:UIColor,font:UIFont)->NSAttributedString?
     //回调底部首尾时间标签 X 值，同时传入当前标签配置的颜色和字体
     @objc optional func lineChartViewBottomAxisMaxMinFormatStr(chartView:LineChartView,x:Double,color:UIColor,font:UIFont)->NSAttributedString
+
+    //回调日期自适应刻度；未实现或返回 nil 时使用默认日期刻度
+    @objc optional func lineChartViewDateAdaptStamps(chartView:LineChartView,minX:Double,maxX:Double)->DateAdaptStampsModel?
 
     /// 当前点击的点的格式化字符串
     /// - Parameters:
@@ -76,8 +81,8 @@ import UIKit
     /// 在 Core Animation 提供的上下文中更新模型并完成整张图表绘制。
     public override func draw(_ layer: CALayer, in ctx: CGContext) {
         super.draw(layer, in: ctx)
-        dealModels()
-        drawer.draw(layer: layer,ctx: ctx, chartModel: chartModel)
+        let visibleData = dealModels()
+        drawer.draw(layer: layer, ctx: ctx, chartModel: chartModel, visibleData: visibleData)
     }
 
     /// 保留 UIView 的矩形绘制入口，由图层代理绘制入口负责实际绘制。
@@ -118,7 +123,17 @@ import UIKit
         // 横向滑动才触发
         return abs(velocity.x) > abs(velocity.y)
     }
-    
+
+    /// 按日历单位生成对齐的日期刻度，可用于实现自定义日期刻度代理。
+    public func alignedTimestamps(
+        start: TimeInterval,
+        end: TimeInterval,
+        step: TimeIntervalStep,
+        calendar: Calendar = .current
+    ) -> [TimeInterval] {
+        drawer.alignedTimestamps(start: start, end: end, step: step, calendar: calendar)
+    }
+
     /// 重新处理当前数据并请求视图重绘。
     public func reloadData() {
         dealData()
@@ -146,14 +161,17 @@ extension LineChartView {
     }
 
     /// 根据当前可视范围生成最终参与绘制的数据模型。
-    func dealModels(){
+    @discardableResult
+    func dealModels() -> [ChartPointModel] {
         let visibleData = visibleDataForCurrentRange()
         updateYRange(using: visibleData)
         updateGapAreas(using: visibleData)
         delegate?.lineChartViewYRangeChanged?(chartView: self, min: chartModel.minY, max: chartModel.maxY)
         chartModel.lineModel.pointsShouldDraw = sampledVisibleData(preservingPointsFrom: visibleData)
-        guard case .distance = chartModel.gapStyle else { return }
-        addGapModel()
+        if case .distance = chartModel.gapStyle {
+            addGapModel()
+        }
+        return visibleData
     }
 
     /// 获取当前 X 轴窗口内的数据，并为平滑曲线保留额外参考点。
@@ -242,11 +260,11 @@ extension LineChartView {
 
     /// 找出相邻点 X 距离超过阈值的区间并转换为 Gap 模型。
     func filterPointsByXDistance(_ points: [ChartPointModel], threshold: CGFloat) -> [horizontalEmptyAreaModel] {
-        
+
         guard threshold > 0, points.count > 1 else { return [] }
-        
+
         var result: [horizontalEmptyAreaModel] = []
-        
+
         for i in 0..<(points.count - 1) {
             let currentPoint = points[i]
             let nextPoint = points[i + 1]
@@ -258,7 +276,7 @@ extension LineChartView {
         return result
     }
 
-    
+
     /// 添加gap模型，便于使用chartpointmodel一样的交互逻辑
     func addGapModel(){
         for arer in chartModel.lineModel.emptyAreas{
@@ -371,11 +389,11 @@ extension LineChartView {
     ) -> [ChartPointModel] {
         guard threshold < data.count else { return data }
         guard threshold > 2, let firstPoint = data.first, let lastPoint = data.last else { return data }
-        
+
         let bucketSize = Double(data.count - 2) / Double(threshold - 2)
         var result = [firstPoint]
         var previousSelectedIndex = 0
-        
+
         for i in 0..<(threshold - 2) {
             let candidateStart = Int(Double(i) * bucketSize) + 1
             let candidateEnd = min(Int(Double(i + 1) * bucketSize) + 1, data.count - 1)
@@ -397,7 +415,7 @@ extension LineChartView {
             result.append(data[selectedIndex])
             previousSelectedIndex = selectedIndex
         }
-        
+
         result.append(lastPoint)
         insertIfMissing(data.min(by: { $0.y < $1.y }), into: &result)
         insertIfMissing(data.max(by: { $0.y < $1.y }), into: &result)
@@ -483,7 +501,7 @@ extension LineChartView {
         return lower
     }
 
-    
+
 }
 
 // MARK: - Visible Range
@@ -559,12 +577,12 @@ extension LineChartView {
         delegate?.lineChartViewXRangeChanged?(chartView: self, min: chartModel.minX, max: chartModel.maxX)
     }
 
-    
+
     /// 根据当前 X 轴跨度自动选择日期显示模式。
     private func autoChangeDateMode(){
         let range = chartModel.maxX - chartModel.minX
         if range <= 3600{
-            chartModel.dateMode = .day
+            chartModel.dateMode = .hour
         }else if range <= 3600*24{
             chartModel.dateMode = .day
         }else if range <= 3600*24*7{
@@ -797,7 +815,7 @@ extension LineChartView {
     private func shiftVisibleRange(by dataOffset: Double) -> Bool {
         let newMinX = chartModel.minX - dataOffset
         let newMaxX = chartModel.maxX - dataOffset
-        
+
         switch chartModel.XRangeType {
         case .unlimited:
             changeXRangeByUserInteraction(min: newMinX, max: newMaxX)
@@ -882,18 +900,18 @@ extension LineChartView {
             lastDecelerationTimestamp = displayLink.timestamp
             return
         }
-        
+
         let deltaTime = displayLink.timestamp - lastDecelerationTimestamp
         lastDecelerationTimestamp = displayLink.timestamp
-        
+
         let didMove = shiftVisibleRange(by: dataOffsetFromViewTranslation(decelerationVelocityX * CGFloat(deltaTime)))
         let rate = CGFloat(pow(Double(UIScrollView.DecelerationRate.normal.rawValue), deltaTime * 1000))
         decelerationVelocityX *= rate
-        
+
         if !didMove || abs(decelerationVelocityX) < decelerationStopVelocityThreshold {
             stopDeceleration()
         }
     }
 
-    
+
 }

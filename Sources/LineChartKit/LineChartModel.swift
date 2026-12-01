@@ -55,6 +55,7 @@ import UIKit
     
     //右部数据最大最小值配置
     public var rightAxisDataMaxMinStyel:AxisLabelStyle = .none
+    public var rightAxisDataAvarageStyle:AxisLabelStyle = .none
 
     
     //横向线段配置
@@ -115,6 +116,22 @@ import UIKit
     public init(xAttr: NSAttributedString, yAttr: NSAttributedString) {
         self.yAttr = yAttr
         self.xAttr = xAttr
+    }
+}
+
+/// 日期自适应刻度的时间戳和显示格式。
+/// `stamps` 使用 Double 数组；桥接到 Objective-C 后对应 NSNumber 数组。
+@objcMembers public class DateAdaptStampsModel: NSObject {
+    /// 刻度对应的 Unix 时间戳数组。
+    public var stamps: [Double]
+    /// 每个时间戳默认使用的日期格式。
+    public var format: String
+
+    /// 创建 Objective-C 可用的日期刻度模型。
+    public init(stamps: [Double], format: String) {
+        self.stamps = stamps
+        self.format = format
+        super.init()
     }
 }
 
@@ -380,7 +397,7 @@ public extension ChartModel{
 
     private func setupRadonStyle(minThreshold: Double, maxThreshold: Double) {
 
-        chartContentInsert = .init(top: 8, left: 40, bottom: 40, right: 0)
+        chartContentInsert = .init(top: 8, left: 40, bottom: 40, right: 40)
         yRangeType = .selfAdaptVisibleWithMinMax(min: minThreshold, max: maxThreshold)
         lineModel.datalineStyle = .bezier(width: 3, color: .black)
         enableDeceleration = true
@@ -393,6 +410,8 @@ public extension ChartModel{
         rightAxisLabelStyel       = .left(color: .rightLabelColor,  font: .systemFont(ofSize: 11), offset: 0)
         rightAxisMaxMinStyel      = .none
         rightAxisDataMaxMinStyel  = .left(color: .rightLabelColor,  font: .systemFont(ofSize: 11), offset: 0)
+        rightAxisDataAvarageStyle  = .right(color: .rightLabelColor,  font: .systemFont(ofSize: 11), offset: 0)
+
         bottomAxisMaxMinStyel     = .bottom(color: .rightLabelColor, font: .systemFont(ofSize: 11), offset: 0)
 
         horizontalLines = [
