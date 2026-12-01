@@ -430,7 +430,7 @@ public extension ChartModel{
         verticalAxisFullFrame   = false
         bottomGraduationStepType = .dateAdapt
         gapStyle = .distance(7200)
-        XRangeType              = .limitedByData
+        XRangeType              = .distaceByNow(3600*24*365)
     }
 
     private func setupTemperatureStyle() {
@@ -458,7 +458,7 @@ public extension ChartModel{
         bottomGraduationType          = .none
         bottomGraduationStepType = .dateAdapt
         gapStyle = .distance(7200)
-        XRangeType              = .limitedByData
+        XRangeType              = .distaceByNow(3600*24*365)
     }
 
     private func setupHumidityStyle() {
@@ -487,7 +487,7 @@ public extension ChartModel{
         bottomGraduationType          = .none
         bottomGraduationStepType = .dateAdapt
         gapStyle = .distance(7200)
-        XRangeType              = .limitedByData
+        XRangeType              = .distaceByNow(3600*24*365)
     }
 }
 
