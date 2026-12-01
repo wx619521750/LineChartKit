@@ -32,7 +32,7 @@ class LineChartDrawer {
         self.layer = layer
         drawAxis(layer: layer, ctx: ctx, chartModel: chartModel, data: chartModel.lineModel.pointsShouldDraw)
         drawLine(layer: layer, ctx: ctx, chartModel: chartModel, data: chartModel.lineModel.pointsShouldDraw)
-        if case .distance = chartModel.gapStyle {
+        if case .distance = chartModel.gapStyle, !chartModel.lineModel.emptyAreas.isEmpty {
             drawEmptyArea(layer: layer, ctx: ctx, chartModel: chartModel, data: chartModel.lineModel.pointsShouldDraw)
         }
         drawAxisLable(layer: layer, ctx: ctx, chartModel: chartModel, data: chartModel.lineModel.pointsShouldDraw)
@@ -192,7 +192,7 @@ extension LineChartDrawer {
         )
         ctx.clip(to: clipRect)
         
-        if case .distance = chartModel.gapStyle {
+        if case .distance = chartModel.gapStyle, !chartModel.lineModel.emptyAreas.isEmpty {
             ctx.addRect(clipRect)
             for point in chartModel.lineModel.emptyAreas{
                 let point1 = ptPointFromPoint(point: .init(x: point.left, y: 0))
@@ -229,50 +229,53 @@ extension LineChartDrawer {
         }
 
         switch chartModel.lineModel.datalineStyle {
-        case .straight(let width, let color):
+        case .straight(let width, _):
             ctx.setLineWidth(width)
-            ctx.setStrokeColor(color.cgColor)
-            ctx.addPath(paths.linePath)
-        case .bezier(let width, let color),
-             .monotoneCubic(let width, let color),
-             .catmullRom(let width, let color):
+        case .bezier(let width, _), .monotoneCubic(let width, _), .catmullRom(let width, _):
             ctx.setLineWidth(width)
-            // 曲线路径使用圆角连接和圆形端点，避免端点出现尖锐接缝。
             ctx.setLineJoin(.round)
             ctx.setLineCap(.round)
-            ctx.setStrokeColor(color.cgColor)
+        }
+
+        let colorRanges = chartModel.verticalColorRnages
+        let solidColors = colorRanges.allSatisfy { $0.topColor.cgColor == $0.bottomColor.cgColor }
+        if !solidColors {
             ctx.addPath(paths.linePath)
+            ctx.replacePathWithStrokedPath()
+            ctx.clip()
         }
-        ctx.replacePathWithStrokedPath()
-        ctx.clip()
-        
-        
-        
-        for (index,verticalColorRnage) in chartModel.verticalColorRnages.enumerated() {
-            let toppt = ptPointFromPoint(point: .init(x: 0, y: verticalColorRnage.top ))
-            let bottompt = ptPointFromPoint(point: .init(x: 0, y: verticalColorRnage.bottom ))
-            
-            let topY = toppt.y
-            let bottomY = bottompt.y
-            let colors = [
-                verticalColorRnage.topColor.cgColor,
-                verticalColorRnage.bottomColor.cgColor
-            ]
-            
-            let gradient = CGGradient(
-                colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                colors: colors as CFArray,
-                locations: [0, 1]
-            )!
-            
-            ctx.drawLinearGradient(
-                gradient,
-                start: CGPoint(x: 0, y: index == 0 ?topY-lineWidth*0.5:topY),
-                end: CGPoint(x: 0, y: index == chartModel.verticalColorRnages.count-1 ?bottomY+lineWidth:bottomY),
-                options: []
-            )
+
+        for (index, range) in colorRanges.enumerated() {
+            let top = ptPointFromPoint(point: CGPoint(x: 0, y: range.top)).y
+            let bottom = ptPointFromPoint(point: CGPoint(x: 0, y: range.bottom)).y
+            let topY = index == 0 ? top - lineWidth * 0.5 : top
+            let bottomY = index == colorRanges.count - 1 ? bottom + lineWidth : bottom
+            if solidColors {
+                // 纯色区间直接描边，避免将密集曲线展开成裁剪蒙版。
+                let band = CGRect(
+                    x: clipRect.minX,
+                    y: min(topY, bottomY),
+                    width: clipRect.width,
+                    height: abs(bottomY - topY)
+                ).intersection(clipRect)
+                guard !band.isEmpty else { continue }
+                ctx.saveGState()
+                ctx.clip(to: band)
+                ctx.setStrokeColor(range.topColor.cgColor)
+                ctx.addPath(paths.linePath)
+                ctx.strokePath()
+                ctx.restoreGState()
+            } else {
+                let colors = [range.topColor.cgColor, range.bottomColor.cgColor]
+                let gradient = CGGradient(
+                    colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                    colors: colors as CFArray,
+                    locations: [0, 1]
+                )!
+                ctx.drawLinearGradient(gradient, start: CGPoint(x: 0, y: topY), end: CGPoint(x: 0, y: bottomY), options: [])
+            }
         }
-        
+
         ctx.restoreGState()
         
     }
@@ -743,13 +746,13 @@ extension LineChartDrawer {
     private func drawDiagonalLines(in ctx: CGContext, rect: CGRect, spacing: CGFloat) {
         ctx.setLineWidth(1)
         ctx.setStrokeColor(UIColor(red: 234/255.0, green: 234/255.0, blue: 234/255.0, alpha: 1.0).cgColor)
-        var y = rect.minY-rect.width
-        while y>=rect.minY-rect.width&&y<=rect.maxY {
-            ctx.move(to: .init(x: rect.origin.x, y: y))
-            ctx.addLine(to: .init(x: rect.origin.x+rect.width, y: y+rect.width))
-            ctx.strokePath()
-            y+=spacing
+        var y = rect.minY - rect.width
+        while y <= rect.maxY {
+            ctx.move(to: CGPoint(x: rect.origin.x, y: y))
+            ctx.addLine(to: CGPoint(x: rect.origin.x + rect.width, y: y + rect.width))
+            y += spacing
         }
+        ctx.strokePath()
         
     }
 }
@@ -1155,8 +1158,11 @@ extension LineChartDrawer {
                 minX: chartModel.minX,
                 maxX: chartModel.maxX
             ) ?? getDateAdaptStamps()
+            guard !result.stamps.isEmpty else { return [] }
+            let formatter = DateFormatter()
+            formatter.dateFormat = result.format
             return result.stamps.map {
-                ($0, LineChartDateFormatter.string(from: $0, format: result.format))
+                ($0, formatter.string(from: Date(timeIntervalSince1970: $0)))
             }
         case .seprateCountWithAllData(let count):
             return generateBottomAxisStepsWithAllData(count: count).map {
@@ -1639,11 +1645,19 @@ extension LineChartDrawer {
     
     /// 绘制当前可视数据平均值；标签保持在平均值对应的真实 Y，不参与最大最小值避让。
     private func drawAxisDataAverageLabel(layer: CALayer, ctx: CGContext, chartModel: ChartModel, data: [ChartPointModel]) {
-        let visibleData = data.filter {
-            $0.x >= chartModel.minX && $0.x <= chartModel.maxX && $0.dataType == .data
+        switch chartModel.rightAxisDataAvarageStyle {
+        case .left, .right: break
+        default: return
         }
-        guard !visibleData.isEmpty else { return }
-        let average = visibleData.map(\.y).reduce(0, +) / CGFloat(visibleData.count)
+
+        var sum: CGFloat = 0
+        var count = 0
+        for point in data where point.x >= chartModel.minX && point.x <= chartModel.maxX && point.dataType == .data {
+            sum += point.y
+            count += 1
+        }
+        guard count > 0 else { return }
+        let average = sum / CGFloat(count)
         let lineY = ptPointFromPoint(point: .init(x: 0, y: average)).y
         let padding = UIEdgeInsets.zero
 

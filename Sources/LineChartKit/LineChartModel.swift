@@ -18,20 +18,7 @@ import UIKit
     //底部轴线类型
     public var bottomAxisLineStyle:LineStyle = .none
     /// 绘图区中央的垂直参考线。设置为实线或虚线后启用中心选点及对齐。
-    public var xAxisCenterCrossLineStyle: LineStyle = .none {
-        didSet {
-            switch (oldValue, xAxisCenterCrossLineStyle) {
-            case (.none, .none):
-                break
-            case (.none, _):
-                selectedItem = nil
-            case (_, .none):
-                selectedItem = lineModel.points.first { $0.style != .normal }
-            default:
-                break
-            }
-        }
-    }
+    public var xAxisCenterCrossLineStyle: LineStyle = .none
 
     var hasCenterCrossLine: Bool {
         if case .none = xAxisCenterCrossLineStyle { return false }
@@ -100,8 +87,6 @@ import UIKit
     public var maxX:CGFloat = 0
     public var minY:CGFloat = 0
     public var maxY:CGFloat = 0
-    /// 当前点击选中或由中线选中的点。
-    public var selectedItem: ChartPointModel?
     //是否自适应y轴范围
     public var yRangeType:YRangeType = .fixed(min: 19, max: 100)
     //是否自适应y轴范围
@@ -470,8 +455,8 @@ public extension ChartModel{
         bottomGraduationStepType = .dateAdapt
         gapStyle = .distance(7200)
         XRangeType              = .limitedByData
-        xAxisCenterCrossLineStyle = .line(width: 1, color: .red)
         xAxisCenterCrossLineStyle = .none
+        xAxisCenterCrossLineStyle = .line(width: 1, color: .red)
 
     }
 

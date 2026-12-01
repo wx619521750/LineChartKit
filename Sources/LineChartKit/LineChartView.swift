@@ -178,7 +178,7 @@ extension LineChartView {
         updateGapAreas(using: visibleData)
         delegate?.lineChartViewYRangeChanged?(chartView: self, min: chartModel.minY, max: chartModel.maxY)
         chartModel.lineModel.pointsShouldDraw = sampledVisibleData(preservingPointsFrom: visibleData)
-        if case .distance = chartModel.gapStyle {
+        if case .distance = chartModel.gapStyle, !chartModel.lineModel.emptyAreas.isEmpty {
             addGapModel()
         }
         markCenterSelectionForDrawing(using: visibleData)
@@ -192,7 +192,6 @@ extension LineChartView {
             (chartModel.minX...chartModel.maxX).contains(point.x) ? point : nil
         }
         let selection = selectedPoint?.copyForDrawing(style: .selection, showsSelectionTooltip: false)
-        chartModel.selectedItem = selection
         insertIfMissing(selectedPoint, into: &lineModel.pointsShouldDraw)
 
         // 中线模式只在绘制列表里标记选中点，保留原始点的点击状态。
@@ -250,15 +249,11 @@ extension LineChartView {
     private func yRange(using visibleData: [ChartPointModel]) -> (min: CGFloat, max: CGFloat) {
         switch chartModel.yRangeType {
         case .selfAdaptAll:
-            let ys = chartModel.lineModel.points.map { $0.y }
-            return (CGFloat(ys.min() ?? 0), CGFloat(ys.max() ?? 0))
+            return yExtrema(in: chartModel.lineModel.points)
         case .selfAdaptVisible:
-            let ys = visibleData.map { $0.y }
-            return (CGFloat(ys.min() ?? 0), CGFloat(ys.max() ?? 0))
+            return yExtrema(in: visibleData)
         case .selfAdaptVisibleWithType(let type):
-            let ys = visibleData.map { $0.y }
-            let minY = ys.min() ?? 0
-            let maxY = ys.max() ?? 0
+            let (minY, maxY) = yExtrema(in: visibleData)
             let padding = min(max((maxY - minY) * 0.3, 0.2), 2)
             let range = (min: CGFloat(minY - padding), max: CGFloat(maxY + padding))
             guard type == .humidity else { return range }
@@ -266,28 +261,31 @@ extension LineChartView {
         case .fixed(let min, let max):
             return (CGFloat(min), CGFloat(max))
         case .selfAdaptVisibleWithMinMax(let min,let max):
-            let ys = visibleData.map { $0.y }
-            let dataMin = ys.min() ?? 0
-            let dataMax = ys.max() ?? 0
+            let (dataMin, dataMax) = yExtrema(in: visibleData)
             return (CGFloat(Swift.min(min, dataMin)), CGFloat(Swift.max(max, dataMax)))
         }
+    }
+
+    private func yExtrema(in points: [ChartPointModel]) -> (min: CGFloat, max: CGFloat) {
+        guard let first = points.first else { return (0, 0) }
+        var minimum = first.y
+        var maximum = first.y
+        for point in points.dropFirst() {
+            let y = point.y
+            if y < minimum { minimum = y }
+            if y > maximum { maximum = y }
+        }
+        return (minimum, maximum)
     }
 
     /// 根据 Gap 配置更新当前可视范围内的空数据区域。
     private func updateGapAreas(using visibleData: [ChartPointModel]) {
         switch chartModel.gapStyle {
         case .none:
-            clearGapData()
+            chartModel.lineModel.emptyAreas.removeAll()
         case .distance(let distance):
             chartModel.lineModel.emptyAreas = filterPointsByXDistance(visibleData, threshold: distance)
         }
-    }
-
-    /// 清空 Gap 数据，并取消已经失效的 Gap 选中项。
-    private func clearGapData() {
-        chartModel.lineModel.emptyAreas.removeAll()
-        guard chartModel.selectedItem?.dataType == .gap else { return }
-        chartModel.selectedItem = nil
     }
 
     /// 找出相邻点 X 距离超过阈值的区间并转换为 Gap 模型。
@@ -296,14 +294,13 @@ extension LineChartView {
         guard threshold > 0, points.count > 1 else { return [] }
 
         var result: [horizontalEmptyAreaModel] = []
-
-        for i in 0..<(points.count - 1) {
-            let currentPoint = points[i]
-            let nextPoint = points[i + 1]
-            guard nextPoint.dataType == .data else { continue }
-            // 检查后一个点比前一个点的x值是否大于threshold
-            guard nextPoint.x - currentPoint.x > threshold else { continue }
-            result.append(horizontalEmptyAreaModel(left: currentPoint.x, right: nextPoint.x))
+        var previousX = points[0].x
+        for point in points.dropFirst() {
+            let x = point.x
+            if x - previousX > threshold, point.dataType == .data {
+                result.append(horizontalEmptyAreaModel(left: previousX, right: x))
+            }
+            previousX = x
         }
         return result
     }
@@ -318,10 +315,6 @@ extension LineChartView {
             model.y = chartModel.maxY
             model.gapLeft = arer.left
             model.gapRight = arer.right
-            if let selected = chartModel.selectedItem, selected.dataType == .gap, model.x == selected.x {
-                model.style = selected.style
-                model.showsSelectionTooltip = selected.showsSelectionTooltip
-            }
             chartModel.lineModel.pointsShouldDraw.append(model)
         }
         chartModel.lineModel.pointsShouldDraw.sort(by: {$0.x<$1.x})
@@ -347,12 +340,13 @@ extension LineChartView {
             in: chartModel.minX...chartModel.maxX,
             from: sampledPointsCache
         )
-        if !chartModel.hasCenterCrossLine,
-           let selectedItem = chartModel.selectedItem,
-           selectedItem.dataType == .data,
-           selectedItem.style != .normal,
-           visibleData.contains(where: { $0 === selectedItem }) {
-            insertIfMissing(selectedItem, into: &result)
+        if !chartModel.hasCenterCrossLine {
+            // 选中状态保留在原始数据中，可视区的选中点需要补回采样结果。
+            let source = chartModel.lineModel.points
+            let first = lowerBoundIndex(for: chartModel.minX, in: source)
+            let end = upperBoundIndex(for: chartModel.maxX, in: source)
+            let markedPoint = source[first..<end].first { $0.style != .normal }
+            insertIfMissing(markedPoint, into: &result)
         }
         return result
     }
@@ -402,7 +396,11 @@ extension LineChartView {
         let cacheMinX = chartModel.minX - overscanDistance
         let cacheMaxX = chartModel.maxX + overscanDistance
         let expandedData = points(in: cacheMinX...cacheMaxX, from: source)
-        let screenCount = 1 + samplingOverscanScreenCount * 2
+        // 全量窗口通常只覆盖一屏真实数据，左右留白不占采样预算。
+        let dataMinX = expandedData.first?.x ?? cacheMinX
+        let dataMaxX = expandedData.last?.x ?? cacheMaxX
+        let coveredWidth = min(cacheMaxX, dataMaxX) - max(cacheMinX, dataMinX)
+        let screenCount = min(1 + samplingOverscanScreenCount * 2, max(1, coveredWidth / visibleRange))
         let threshold = Int(ceil(CGFloat(samplingTargetPointCount) * screenCount))
 
         sampledPointsCache = resampleLTTB(data: expandedData, threshold: threshold)
@@ -558,6 +556,10 @@ extension LineChartView {
     /// 统一约束和应用 X 轴范围，并发送对应的范围变化回调。
     private func updateXRange(min: Double, max: Double, isUserInteraction: Bool) {
         let range = constrainedXRange(min: min, max: max)
+        guard range.min != chartModel.minX || range.max != chartModel.maxX else {
+            autoChangeDateMode()
+            return
+        }
         chartModel.minX = range.min
         chartModel.maxX = range.max
         setNeedsDisplay()
@@ -625,20 +627,22 @@ extension LineChartView {
 
 
     /// 根据当前 X 轴跨度自动选择日期显示模式。
-    private func autoChangeDateMode(){
+    private func autoChangeDateMode() {
+        let previousMode = chartModel.dateMode
         let range = chartModel.maxX - chartModel.minX
-        if range <= 3600{
+        if range <= 3600 {
             chartModel.dateMode = .hour
-        }else if range <= 3600*24{
+        } else if range <= 3600 * 24 {
             chartModel.dateMode = .day
-        }else if range <= 3600*24*7{
+        } else if range <= 3600 * 24 * 7 {
             chartModel.dateMode = .week
-        }else if range <= 3600*24*30{
+        } else if range <= 3600 * 24 * 30 {
             chartModel.dateMode = .month
-        }else if range <= 3600*24*30*12{
+        } else if range <= 3600 * 24 * 30 * 12 {
             chartModel.dateMode = .year
         }
-        self.delegate?.lineChartViewDateModeChanged?(chartView: self, mode: chartModel.dateMode)
+        guard chartModel.dateMode != previousMode else { return }
+        delegate?.lineChartViewDateModeChanged?(chartView: self, mode: chartModel.dateMode)
     }
 }
 
@@ -656,17 +660,15 @@ extension LineChartView {
         stopHorizontalMotion()
         guard !chartModel.hasCenterCrossLine else { return }
         let location = gesture.location(in: self)
-        guard !dismissSelectedItemIfNeeded(at: location) else { return }
+        guard !dismissTooltipIfNeeded(at: location) else { return }
         selectNearestItem(at: location)
     }
 
     /// 点击落在当前 Tooltip 内时取消选中并返回 true。
-    private func dismissSelectedItemIfNeeded(at location: CGPoint) -> Bool {
-        guard let item = chartModel.selectedItem, item.style != .normal,
-              item.showsSelectionTooltip else { return false }
-        guard selectedItemDetailFrame(item).contains(location) else { return false }
-        item.style = .normal
-        chartModel.selectedItem = nil
+    private func dismissTooltipIfNeeded(at location: CGPoint) -> Bool {
+        guard let item = markedPointToDraw, item.showsSelectionTooltip,
+              tooltipFrame(item).contains(location) else { return false }
+        originalPoint(for: item)?.style = .normal
         setNeedsDisplay()
         return true
     }
@@ -674,15 +676,29 @@ extension LineChartView {
     /// 选择与触摸位置 X 坐标最近的数据点并显示 Tooltip。
     private func selectNearestItem(at location: CGPoint) {
         let dataPoint = dataPointFromPointInView(point: location)
-        let item = nearestItem(in: chartModel.lineModel.pointsShouldDraw, to: dataPoint.x)
-        chartModel.selectedItem?.style = .normal
-        chartModel.selectedItem = item
-        chartModel.selectedItem?.style = .selection
+        let point = nearestItem(in: chartModel.lineModel.pointsShouldDraw, to: dataPoint.x)
+            .flatMap { originalPoint(for: $0) }
+        chartModel.lineModel.points.first { $0.style != .normal }?.style = .normal
+        point?.style = .selection
         setNeedsDisplay()
     }
 
+    private var markedPointToDraw: ChartPointModel? {
+        chartModel.lineModel.pointsShouldDraw.first { $0.style != .normal }
+    }
+
+    /// 从绘制点找到原始对象，切换中线模式后也只修改原始数据。
+    private func originalPoint(for drawnPoint: ChartPointModel) -> ChartPointModel? {
+        let source = chartModel.lineModel.points
+        let first = lowerBoundIndex(for: drawnPoint.x, in: source)
+        let end = upperBoundIndex(for: drawnPoint.x, in: source)
+        let candidates = source[first..<end]
+        return candidates.first { $0 === drawnPoint }
+            ?? candidates.first { $0.y == drawnPoint.y && $0.dataType == drawnPoint.dataType }
+    }
+
     /// 计算指定选中项对应 Tooltip 的实际视图区域。
-    private func selectedItemDetailFrame(_ item: ChartPointModel) -> CGRect {
+    private func tooltipFrame(_ item: ChartPointModel) -> CGRect {
         let center = drawer.deteminItemDetailCenter(item: item)
         return CGRect(
             x: center.x - item.detailSize.width * 0.5,
@@ -742,14 +758,15 @@ extension LineChartView {
         return centerX - points[left].x <= points[right].x - centerX ? points[left] : points[right]
     }
 
-    /// 惯性自然结束或未启动时，从当前范围平滑移动到选中点。
+    /// 拖动、惯性或缩放结束后，按最终范围吸附到符合距离限制的最近数据点。
     private func startCenterSnap() {
-        // 手势结束可能早于下一帧绘制；用最终范围找点，空白窗口也能对齐到相邻数据。
+        // 手势结束可能早于下一帧绘制，直接用最终范围查找原始数据。
         guard let point = nearestCenterPoint(in: chartModel.lineModel.points) else { return }
         let minX = chartModel.minX
         let maxX = chartModel.maxX
         let offset = point.x - (minX + (maxX - minX) * 0.5)
         guard offset != 0 else { return }
+        if case .distance(let gapDistance) = chartModel.gapStyle, abs(offset) > gapDistance { return }
         centerSnap = CenterSnap(startMinX: minX, startMaxX: maxX, offset: offset, startTime: CACurrentMediaTime())
         startHorizontalMotion()
     }
@@ -800,12 +817,11 @@ extension LineChartView {
     private func beginPan(_ gesture: UIPanGestureRecognizer) {
         stopHorizontalMotion()
         guard !chartModel.hasCenterCrossLine,
-              let item = chartModel.selectedItem,
-              item.style != .normal, item.showsSelectionTooltip else {
+              let item = markedPointToDraw, item.showsSelectionTooltip else {
             isLabelPaning = false
             return
         }
-        isLabelPaning = selectedItemDetailFrame(item).contains(gesture.location(in: self))
+        isLabelPaning = tooltipFrame(item).contains(gesture.location(in: self))
     }
 
     /// 拖动过程中更新 Tooltip 选中项或移动图表可视范围。
@@ -851,7 +867,10 @@ extension LineChartView {
             beginPinch(gesture)
         case .changed:
             changePinch(gesture)
-        case .ended, .cancelled, .failed:
+        case .ended:
+            endPinch()
+            startCenterSnap()
+        case .cancelled, .failed:
             endPinch()
         default:
             break
