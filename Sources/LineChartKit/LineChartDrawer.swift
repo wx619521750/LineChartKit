@@ -1849,82 +1849,6 @@ extension LineChartDrawer {
 
 extension LineChartDrawer {
 
-    /// 计算指定字体下普通字符串的绘制宽和高，返回值以点为单位。
-    func getStringSize(str:String,font:UIFont)->CGSize{
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: font,
-        ]
-        
-        let size = (str as NSString).size(withAttributes: attrs)
-        return size
-    }
-    /// 在当前 UIKit 上下文中绘制普通字符串，用字体和颜色建立属性，并按 anchor 将 point 换算为文字原点。
-    func drawText(
-        _ text: String,
-        point: CGPoint,
-        anchor:TextDrawAnchor,
-        font: UIFont,
-        color: UIColor
-    ) {
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: color
-        ]
-        
-        let size = (text as NSString).size(withAttributes: attrs)
-        
-        let ascent = font.ascender
-        let descent = abs(font.descender)
-        let textHeight = ascent + descent
-        var origin:CGPoint
-        switch anchor {
-        case .minxminy:
-            origin = point
-        case .maxxminy:
-            origin = CGPoint(
-                x: point.x - size.width,
-                y: point.y
-            )
-        case .minxmaxy:
-            origin = CGPoint(
-                x: point.x,
-                y: point.y - size.height
-            )
-        case .maxxmaxy:
-            origin = CGPoint(
-                x: point.x - size.width,
-                y: point.y - size.height
-            )
-        case .centerxminy:
-            origin = CGPoint(
-                x: point.x - size.width * 0.5,
-                y: point.y
-            )
-        case .minxcentery:
-            origin = CGPoint(
-                x: point.x,
-                y: point.y - size.height * 0.5
-            )
-        case .maxxcentery:
-            origin = CGPoint(
-                x: point.x - size.width,
-                y: point.y - size.height * 0.5
-            )
-        case .centerxmaxy:
-            origin = CGPoint(
-                x: point.x - size.width * 0.5,
-                y: point.y - size.height
-            )
-        case .center:
-            origin = CGPoint(
-                x: point.x - size.width * 0.5,
-                y: point.y - size.height * 0.5
-            )
-        }
-        
-        (text as NSString).draw(at: origin, withAttributes: attrs)
-    }
-    
     /// 在当前 UIKit 上下文中按锚点绘制富文本，可选择带内边距的圆角背景。
     /// - Parameters:
     ///   - text: 已包含字体和颜色等属性的文字。
@@ -2069,24 +1993,6 @@ extension LineChartDrawer {
 // MARK: - Axis Step Data Processing
 
 extension LineChartDrawer{
-    
-    /// 返回闭区间内所有 step 整数倍的数值。从第一个不小于 min 的整数倍开始，步长不大于零或区间倒序时返回空数组。
-    func getTicks(min: Double, max: Double, step: Double) -> [Double] {
-        guard step > 0 else { return [] }
-        guard min <= max else { return [] }
-        
-        var ticks: [Double] = []
-        // 找到第一个 >= min 且是 step 的整数倍的刻度
-        let start = ceil(min / step) * step
-        
-        var value = start
-        while value <= max {
-            ticks.append(value)
-            value += step
-        }
-        
-        return ticks
-    }
     
     /// 依据日历将 Unix 秒值对齐到指定时间单位，再按日历推进。全宽模式会根据两侧内边距扩大范围。
     /// 非有限端点、倒序或零跨度、非正步长返回空数组；生成的时间戳从早到晚排列。
