@@ -9,6 +9,8 @@ import UIKit
 @objcMembers public class ChartModel: NSObject{
     /// 曲线及其原始点、当前绘制点和统计结果。视图在处理数据后更新派生字段。
     public var lineModel:ChartLineModel = ChartLineModel()
+    /// 当前模型窗口的采样缓存，供绘制数据准备使用。
+    private let samplingCache = LineChartSamplingCache()
     /// 从图层四边到绘图区的内边距，单位为点。参与数据坐标换算、曲线裁剪和标签定位。
     public var chartContentInsert:UIEdgeInsets = .init(top: 0, left: 0, bottom: 0, right: 0)
 
@@ -117,6 +119,518 @@ import UIKit
 
 
 
+}
+
+// MARK: - Visible Data and Drawing Points
+
+extension ChartModel {
+
+    /// 用原始点的 X 最小值和最大值初始化窗口，再按 X 升序排序。
+    /// 空数据时两端使用同一个当前时间，后续窗口更新时才应用 X 轴边界策略。
+    func initializeXRangeAndSortPoints() {
+        let xs = lineModel.points.map { $0.x }
+        let now = Date().timeIntervalSince1970
+        minX = xs.min() ?? now
+        maxX = xs.max() ?? now
+        lineModel.points.sort { $0.x < $1.x }
+    }
+
+    /// 清除已缓存的采样点。数据重新加载或捏合结束时，下次准备绘制数据会重新采样。
+    func invalidateSamplingCache() {
+        samplingCache.invalidate()
+    }
+
+    /// 更新当前窗口的 Y 轴范围、原始数据平均值和 Gap。
+    /// 返回本阶段使用的曲线、源数据和索引，供 Y 轴通知后的绘制准备使用。
+    func updateVisibleStatistics() -> (
+        lineModel: ChartLineModel,
+        source: [ChartPointModel],
+        visible: Range<Int>,
+        includingReferences: Range<Int>
+    ) {
+        let lineModel = self.lineModel
+        let source = lineModel.points
+        let ranges = visiblePointRanges(in: source)
+        let visibleData = source[ranges.includingReferences]
+        let statistics = visibleYStatistics(in: visibleData)
+        let range = yRange(using: statistics.extrema)
+        minY = range.min
+        maxY = range.max
+        lineModel.visibleAverageY = statistics.average
+        updateGapAreas(using: visibleData)
+        return (lineModel, source, ranges.visible, ranges.includingReferences)
+    }
+
+    /// 准备绘制点、Gap 占位、选中样式和绘制点极值。
+    /// 以统计阶段捕获的源数据和范围匹配边界及中线候选点，采样使用 Y 轴通知后的模型配置。
+    func updateDrawingPoints(
+        from visibleData: (
+            lineModel: ChartLineModel,
+            source: [ChartPointModel],
+            visible: Range<Int>,
+            includingReferences: Range<Int>
+        ),
+        isPinching: Bool,
+        viewSize: CGSize
+    ) {
+        let lineModel = visibleData.lineModel
+        lineModel.pointsShouldDraw = sampledVisibleData(
+            visibleIndices: visibleData.visible,
+            indicesIncludingReferences: visibleData.includingReferences,
+            isPinching: isPinching
+        )
+        if case .distance = gapStyle, !lineModel.emptyAreas.isEmpty {
+            addGapModel()
+        }
+        markCenterSelectionForDrawing(in: visibleData.source, within: visibleData.visible, viewSize: viewSize)
+        let drawnExtrema = drawnYExtrema()
+        lineModel.drawnMinY = drawnExtrema?.min
+        lineModel.drawnMaxY = drawnExtrema?.max
+    }
+
+    /// 从窗口内原始点中找出距中线最近的点，补回可能被采样省略的对象。
+    /// 以独立副本显示中线圆点，并清除绘制列表中的其他高亮，保留原始点上的点击状态。
+    private func markCenterSelectionForDrawing(
+        in source: [ChartPointModel],
+        within indices: Range<Int>,
+        viewSize: CGSize
+    ) {
+        guard hasCenterCrossLine else { return }
+        let selectedPoint = nearestCenterPointIndex(in: source, within: indices, viewSize: viewSize).map { source[$0] }
+        let selection = selectedPoint?.copyForDrawing(style: .selection, showsSelectionTooltip: false)
+        insertIfMissing(selectedPoint, into: &lineModel.pointsShouldDraw)
+
+        // 中线模式只在绘制列表保留中线圆点。找不到合格的点时清除绘制列表里的高亮。
+        for index in lineModel.pointsShouldDraw.indices {
+            let point = lineModel.pointsShouldDraw[index]
+            if let selection, point === selectedPoint {
+                lineModel.pointsShouldDraw[index] = selection
+            } else if point.style != .normal {
+                lineModel.pointsShouldDraw[index] = point.copyForDrawing(style: .normal, showsSelectionTooltip: false)
+            }
+        }
+    }
+
+    /// 从按 X 排序的原始数组计算两段半开索引。visible 包含两端 X 边界，includingReferences 则保留用于曲线、Y 轴范围和 Gap 的邻点。
+    private func visiblePointRanges(
+        in source: [ChartPointModel]
+    ) -> (visible: Range<Int>, includingReferences: Range<Int>) {
+        let minX = self.minX
+        let maxX = self.maxX
+        let first = lowerBoundIndex(for: minX, in: source)
+        let end = upperBoundIndex(for: maxX, in: source)
+        guard first <= end, !source.isEmpty else { return (0..<0, 0..<0) }
+        let visibleIndices = first..<end
+
+        // 有点正好落在窗口边界时，该点也可充当参考点。
+        let afterMin = first < source.count && source[first].x == minX
+            ? upperBoundIndex(for: minX, in: source) : first
+        let atMax = end > 0 && source[end - 1].x == maxX
+            ? lowerBoundIndex(for: maxX, in: source) : end
+        let extra = curveReferencePointCount() - 1
+        let start = max(0, afterMin - 1 - extra)
+        let last = min(source.count - 1, atMax + extra)
+        let indicesWithReferences = start <= last ? start..<(last + 1) : visibleIndices
+        return (visibleIndices, indicesWithReferences)
+    }
+
+    /// 单侧曲线参考点数量。直线和普通贝塞尔各需一个，单调三次和 Catmull–Rom 各需两个。
+    private func curveReferencePointCount() -> Int {
+        switch lineModel.datalineStyle {
+        case .monotoneCubic, .catmullRom:
+            return 2
+        case .straight, .bezier:
+            return 1
+        }
+    }
+
+    /// 按配置单次扫描原始点切片。Y 轴自适应极值计入参考点，平均值只计入窗口内的普通数据点。
+    private func visibleYStatistics(
+        in points: ArraySlice<ChartPointModel>
+    ) -> (extrema: (min: Double, max: Double), average: CGFloat?) {
+        let needsAverage: Bool
+        switch rightAxisDataAvarageStyle {
+        case .left, .right: needsAverage = true
+        default: needsAverage = false
+        }
+        let needsExtrema: Bool
+        switch yRangeType {
+        case .fixed, .selfAdaptAll: needsExtrema = false
+        default: needsExtrema = true
+        }
+        guard needsExtrema || needsAverage else { return ((0, 0), nil) }
+
+        let minX = self.minX
+        let maxX = self.maxX
+        var minY = points.first?.y ?? 0
+        var maxY = minY
+        var sum: CGFloat = 0
+        var count = 0
+        for point in points {
+            let y = point.y
+            if needsExtrema {
+                if y < minY { minY = y }
+                if y > maxY { maxY = y }
+            }
+            if needsAverage, point.x >= minX, point.x <= maxX, point.dataType == .data {
+                sum += y
+                count += 1
+            }
+        }
+        return ((minY, maxY), count > 0 ? sum / CGFloat(count) : nil)
+    }
+
+    /// 应用 Y 轴范围策略。全量模式扫描原始数组，可视模式使用传入的极值，固定模式使用配置边界。
+    private func yRange(using visibleExtrema: (min: Double, max: Double)) -> (min: CGFloat, max: CGFloat) {
+        let (minY, maxY) = visibleExtrema
+        switch yRangeType {
+        case .selfAdaptAll:
+            let extrema = yExtrema(in: lineModel.points)
+            return (extrema?.min ?? 0, extrema?.max ?? 0)
+        case .selfAdaptVisible:
+            return (minY, maxY)
+        case .selfAdaptVisibleWithType(let type):
+            let padding = min(max((maxY - minY) * 0.3, 0.2), 2)
+            let range = (min: CGFloat(minY - padding), max: CGFloat(maxY + padding))
+            guard type == .humidity else { return range }
+            return (max(0, range.min), min(100, range.max))
+        case .fixed(let min, let max):
+            return (min, max)
+        case .selfAdaptVisibleWithMinMax(let min, let max):
+            return (Swift.min(min, minY), Swift.max(max, maxY))
+        }
+    }
+
+    /// 一次遍历求出序列的 Y 最小值和最大值，支持数组切片或惰性序列，空序列返回 nil。
+    private func yExtrema<S: Sequence>(in points: S) -> (min: Double, max: Double)?
+    where S.Element == ChartPointModel {
+        var iterator = points.makeIterator()
+        guard let first = iterator.next() else { return nil }
+        var minimum = first.y
+        var maximum = first.y
+        while let point = iterator.next() {
+            let y = point.y
+            if y < minimum { minimum = y }
+            if y > maximum { maximum = y }
+        }
+        return (minimum, maximum)
+    }
+
+    /// 为最值标签计算窗口内普通绘制点的极值。标签关闭或无普通点时返回 nil。
+    private func drawnYExtrema() -> (min: Double, max: Double)? {
+        switch rightAxisDataMaxMinStyel {
+        case .left, .right:
+            let minX = self.minX
+            let maxX = self.maxX
+            let data = lineModel.pointsShouldDraw.lazy.filter {
+                $0.x >= minX && $0.x <= maxX && $0.dataType == .data
+            }
+            return yExtrema(in: data)
+        default:
+            return nil
+        }
+    }
+
+    /// 用可视区及其参考点更新空白区间，便于保留横跨边界的 Gap。关闭 Gap 时清空旧结果。
+    private func updateGapAreas(using visibleData: ArraySlice<ChartPointModel>) {
+        switch gapStyle {
+        case .none:
+            lineModel.emptyAreas.removeAll()
+        case .distance(let distance):
+            lineModel.emptyAreas = filterPointsByXDistance(visibleData, threshold: distance)
+        }
+    }
+
+    /// 比较有序切片中每对相邻点。X 差值大于 threshold 时返回对应空白区间，结果按原扫描顺序排列。
+    /// 阈值不大于零或不足两个点时返回空数组。
+    private func filterPointsByXDistance(_ points: ArraySlice<ChartPointModel>, threshold: CGFloat) -> [horizontalEmptyAreaModel] {
+        guard threshold > 0, points.count > 1 else { return [] }
+
+        var result: [horizontalEmptyAreaModel] = []
+        var previousX = points[points.startIndex].x
+        for point in points.dropFirst() {
+            let x = point.x
+            if x - previousX > threshold, point.dataType == .data {
+                result.append(horizontalEmptyAreaModel(left: previousX, right: x))
+            }
+            previousX = x
+        }
+        return result
+    }
+
+    /// 将 Gap 变成位于区间中点的占位模型，加入绘制点并按 X 排序，以便在空白处断开曲线。
+    private func addGapModel() {
+        for area in lineModel.emptyAreas {
+            let model = ChartPointModel()
+            model.dataType = .gap
+            model.x = (area.left + area.right) * 0.5
+            model.y = maxY
+            model.gapLeft = area.left
+            model.gapRight = area.right
+            lineModel.pointsShouldDraw.append(model)
+        }
+        lineModel.pointsShouldDraw.sort { $0.x < $1.x }
+    }
+
+    /// 从采样缓存取窗口内的点及参考点。visibleIndices 用来补回普通点击选中点；缓存为空时按 indicesIncludingReferences 直接取原始点。
+    private func sampledVisibleData(
+        visibleIndices: Range<Int>,
+        indicesIncludingReferences: Range<Int>,
+        isPinching: Bool
+    ) -> [ChartPointModel] {
+        let source = lineModel.points
+        guard var result = samplingCache.sampledPoints(
+            from: source,
+            in: (minX, maxX),
+            isPinching: isPinching,
+            referencePointCount: curveReferencePointCount()
+        ) else {
+            return Array(source[indicesIncludingReferences.clamped(to: source.indices)])
+        }
+
+        if !hasCenterCrossLine {
+            // 选中状态保留在原始数据中，可视区的选中点需要补回采样结果。
+            let indices = visibleIndices.clamped(to: source.indices)
+            let markedPoint = source[indices].first { $0.style != .normal }
+            insertIfMissing(markedPoint, into: &result)
+        }
+        return result
+    }
+}
+
+// MARK: - X Axis Bounds and Center Selection
+
+extension ChartModel {
+
+    /// 将水平方向的相对位置换算为数据 X。未指定范围时使用当前窗口。
+    /// fraction 为 0 或 1 时分别对应左右端点，可传入区间外的值来外推。
+    func dataX(
+        atHorizontalFraction fraction: CGFloat,
+        in range: (min: CGFloat, max: CGFloat)? = nil
+    ) -> CGFloat {
+        let (lower, upper) = range ?? (minX, maxX)
+        return lower + fraction * (upper - lower)
+    }
+
+    /// 将相对水平位移换算为数据 X 偏移。fraction 为 1 时代表当前窗口的完整跨度。
+    func dataXOffset(forHorizontalFraction fraction: CGFloat) -> Double {
+        Double(fraction * (maxX - minX))
+    }
+
+    /// 应用 X 轴边界策略后更新窗口。返回值表示模型中的范围是否实际变化。
+    func updateVisibleXRange(min: Double, max: Double) -> Bool {
+        let range = constrainedXRange(min: min, max: max)
+        guard range.min != minX || range.max != maxX else { return false }
+        minX = range.min
+        maxX = range.max
+        return true
+    }
+
+    /// 从窗口两端减去数据位移。越界时保持窗口宽度并贴到触及的边界。
+    /// 若窗口已贴在这侧边界上，则返回 nil，调用方可直接结束惯性。
+    func translatedXRange(by offset: Double) -> (min: Double, max: Double, hitBoundary: Bool)? {
+        let proposedMin = minX - offset
+        let proposedMax = maxX - offset
+        let padding = centerRangePadding(forWidth: maxX - minX)
+        guard let bounds = xRangeBounds(centerPadding: padding) else {
+            return (proposedMin, proposedMax, false)
+        }
+
+        let distance: CGFloat
+        if proposedMin < bounds.min {
+            distance = bounds.min - minX
+        } else if proposedMax > bounds.max {
+            distance = bounds.max - maxX
+        } else {
+            return (proposedMin, proposedMax, false)
+        }
+
+        guard distance != 0 else { return nil }
+        return (Double(minX + distance), Double(maxX + distance), true)
+    }
+
+    /// 以数据坐标 anchorX 为锚缩放初始窗口。达到最小跨度时保持锚点在原窗口中的相对位置。
+    func zoomedXRange(
+        from initial: (min: CGFloat, max: CGFloat),
+        anchorX: CGFloat,
+        scale: CGFloat
+    ) -> (min: CGFloat, max: CGFloat) {
+        let proposed = (
+            min: anchorX - (anchorX - initial.min) * scale,
+            max: anchorX + (initial.max - anchorX) * scale
+        )
+        let minimumWidth = max(minimumXRange, 0)
+        guard minimumWidth > 0, proposed.max - proposed.min < minimumWidth else { return proposed }
+
+        let originalWidth = initial.max - initial.min
+        let anchorRatio = originalWidth > 0
+            ? min(max((anchorX - initial.min) / originalWidth, 0), 1)
+            : 0.5
+        let lower = anchorX - minimumWidth * anchorRatio
+        return (lower, lower + minimumWidth)
+    }
+
+    /// 计算请求窗口的中线留白量，再分别限制左右端点。
+    private func constrainedXRange(min: Double, max: Double) -> (min: CGFloat, max: CGFloat) {
+        let padding = centerRangePadding(forWidth: max - min)
+        guard let bounds = xRangeBounds(centerPadding: padding) else { return (min, max) }
+        return (Swift.max(min, bounds.min), Swift.min(max, bounds.max))
+    }
+
+    /// 中线开启时返回半个窗口的留白宽度，使边缘点也可居中。参数和返回值均使用 X 轴单位。
+    private func centerRangePadding(forWidth width: CGFloat) -> CGFloat {
+        hasCenterCrossLine ? max(0, width * 0.5) : 0
+    }
+
+    /// 按日期模式以当前 maxX 为右端重设窗口。hour 至 year 使用固定秒数，none 保留范围。
+    func applyDateMode(_ mode: DateMode) {
+        dateMode = mode
+        switch dateMode {
+        case .hour:
+            minX = maxX-3600
+        case .day:
+            minX = maxX-3600*24
+        case .week:
+            minX = maxX-3600*24*7
+        case .month:
+            minX = maxX-3600*24*30
+        case .year:
+            minX = maxX-3600*24*30*12
+        case .none:
+            break
+        }
+    }
+
+    /// 按实际 X 跨度推断日期模式，只有模式实际变化才返回 true。
+    /// 跨度超过年模式阈值时保留现有模式。
+    func updateDateModeForVisibleRange() -> Bool {
+        let previousMode = dateMode
+        let range = maxX - minX
+        if range <= 3600 {
+            dateMode = .hour
+        } else if range <= 3600 * 24 {
+            dateMode = .day
+        } else if range <= 3600 * 24 * 7 {
+            dateMode = .week
+        } else if range <= 3600 * 24 * 30 {
+            dateMode = .month
+        } else if range <= 3600 * 24 * 30 * 12 {
+            dateMode = .year
+        }
+        return dateMode != previousMode
+    }
+
+    /// 返回有界策略的边界，并按需加上两侧留白。无限制或数据边界不可用时返回 nil。
+    private func xRangeBounds(centerPadding: CGFloat = 0) -> (min: CGFloat, max: CGFloat)? {
+        switch XRangeType {
+        case .unlimited:
+            return nil
+        case .limitedByData:
+            guard let first = lineModel.points.first,
+                  let last = lineModel.points.last else { return nil }
+            return (first.x - centerPadding, last.x + centerPadding)
+        case .distaceByNow(let distance):
+            let now = Date().timeIntervalSince1970
+            return (now - distance - centerPadding, now + centerPadding)
+        }
+    }
+
+    /// 从全部原始点查找吸附目标，允许使用符合距离限制的屏外点。
+    /// 返回目标点相对中线的 X 位移。无目标时为 nil，已对齐时为零。
+    func centerSnapOffset(viewSize: CGSize) -> CGFloat? {
+        let points = lineModel.points
+        guard let index = nearestCenterPointIndex(in: points, within: points.indices, viewSize: viewSize) else {
+            return nil
+        }
+        return points[index].x - (minX + (maxX - minX) * 0.5)
+    }
+
+    /// 在给定索引中二分比较中线两侧的普通点，等距时取左侧。
+    /// 按当前时间限制时先裁掉时段外的候选点；启用 Gap 时拒绝距中线超过阈值的点。
+    private func nearestCenterPointIndex(
+        in points: [ChartPointModel],
+        within indices: Range<Int>,
+        viewSize: CGSize
+    ) -> Int? {
+        let width = maxX - minX
+        let insets = chartContentInsert
+        guard hasCenterCrossLine, width.isFinite, width > 0, !indices.isEmpty,
+              viewSize.width > insets.left + insets.right,
+              viewSize.height > insets.top + insets.bottom else { return nil }
+
+        let centerX = minX + width * 0.5
+        var first = indices.lowerBound
+        var end = indices.upperBound
+        if case .distaceByNow = XRangeType, let limits = xRangeBounds() {
+            if points[first].x < limits.min { first = max(first, lowerBoundIndex(for: limits.min, in: points)) }
+            if points[end - 1].x > limits.max { end = min(end, upperBoundIndex(for: limits.max, in: points)) }
+            guard first < end else { return nil }
+        }
+
+        let split = lowerBoundIndex(for: centerX, in: points, within: first..<end)
+        var left = split - 1
+        var right = split
+        while left >= first, points[left].dataType != .data { left -= 1 }
+        while right < end, points[right].dataType != .data { right += 1 }
+        let index: Int
+        switch (left >= first, right < end) {
+        case (true, true):
+            index = centerX - points[left].x <= points[right].x - centerX ? left : right
+        case (true, false):
+            index = left
+        case (false, true):
+            index = right
+        case (false, false):
+            return nil
+        }
+        if case .distance(let gapDistance) = gapStyle,
+           abs(points[index].x - centerX) > gapDistance { return nil }
+        return index
+    }
+}
+
+// MARK: - Point Selection
+
+extension ChartModel {
+
+    /// 按数据 X 值在绘制点中找到最近的普通点，将选中样式写回原始点。
+    func selectNearestPoint(to x: Double) {
+        let point = nearestItem(in: lineModel.pointsShouldDraw, to: x)
+            .flatMap { originalPoint(for: $0) }
+        lineModel.points.first { $0.style != .normal }?.style = .normal
+        point?.style = .selection
+    }
+
+    /// 清除与当前绘制点对应的原始数据点上的高亮。
+    func clearSelection(for drawnPoint: ChartPointModel) {
+        originalPoint(for: drawnPoint)?.style = .normal
+    }
+
+    /// 从绘制列表读取第一个高亮点。详情命中和拖动复用该结果。
+    var markedPointToDraw: ChartPointModel? {
+        lineModel.pointsShouldDraw.first { $0.style != .normal }
+    }
+
+    /// 在同 X 的原始点中先匹配对象身份，绘制副本则以相同的 Y 和数据类型匹配。
+    private func originalPoint(for drawnPoint: ChartPointModel) -> ChartPointModel? {
+        let source = lineModel.points
+        let first = lowerBoundIndex(for: drawnPoint.x, in: source)
+        let end = upperBoundIndex(for: drawnPoint.x, in: source)
+        let candidates = source[first..<end]
+        return candidates.first { $0 === drawnPoint }
+            ?? candidates.first { $0.y == drawnPoint.y && $0.dataType == drawnPoint.dataType }
+    }
+
+    /// 从绘制点查找 X 距离最近的普通数据点。没有普通点时返回 nil。
+    private func nearestItem(
+        in items: [ChartPointModel],
+        to x: Double
+    ) -> ChartPointModel? {
+        guard !items.isEmpty else { return nil }
+        return items.filter({$0.dataType == .data}).min {
+            abs($0.x - x) < abs($1.x - x)
+        }
+    }
 }
 
 /// 最大值与最小值格式化代理返回的富文本对，同时兼容 Objective-C 调用。
