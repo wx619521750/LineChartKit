@@ -176,13 +176,13 @@ extension LineChartView {
         delegate?.lineChartViewXRangeChanged?(chartView: self, min: chartModel.minX, max: chartModel.maxX)
     }
 
-    /// 先更新可视区统计并通知 Y 轴代理，再由模型准备本帧的绘制点。
+    /// 先由模型更新可视区统计和绘制点，再通知 Y 轴代理。
     private func dealModels() {
         let visibleData = chartModel.updateVisibleStatistics()
         chartModel.updateDrawingPoints(
             from: visibleData,
             isPinching: isPinchingChart,
-            viewSize: bounds.size
+            allowsCenterSelection: hasValidPlotSize
         )
         delegate?.lineChartViewYRangeChanged?(chartView: self, min: chartModel.minY, max: chartModel.maxY)
     }
@@ -300,10 +300,17 @@ extension LineChartView {
 
 extension LineChartView {
 
+    /// 绘图区扣除内边距后是否有正的宽度和高度，供中线高亮和吸附共用。
+    private var hasValidPlotSize: Bool {
+        let insets = chartModel.chartContentInsert
+        return bounds.width > insets.left + insets.right
+            && bounds.height > insets.top + insets.bottom
+    }
+
     /// 向模型查询吸附位移并启动动画。无目标时请求重绘以清掉圆点，已对齐时跳过动画。
     private func startCenterSnap() {
         guard chartModel.hasCenterCrossLine else { return }
-        guard let offset = chartModel.centerSnapOffset(viewSize: bounds.size) else {
+        guard hasValidPlotSize, let offset = chartModel.centerSnapOffset() else {
             setNeedsDisplay()
             return
         }

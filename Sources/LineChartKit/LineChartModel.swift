@@ -162,7 +162,7 @@ extension ChartModel {
     }
 
     /// 准备绘制点、Gap 占位、选中样式和绘制点极值。
-    /// 以统计阶段捕获的源数据和范围匹配边界及中线候选点，采样使用 Y 轴通知后的模型配置。
+    /// 使用统计阶段捕获的源数据和索引。中线模式下，调用方禁用选点时清除绘制列表中的高亮。
     func updateDrawingPoints(
         from visibleData: (
             lineModel: ChartLineModel,
@@ -171,7 +171,7 @@ extension ChartModel {
             includingReferences: Range<Int>
         ),
         isPinching: Bool,
-        viewSize: CGSize
+        allowsCenterSelection: Bool
     ) {
         let lineModel = visibleData.lineModel
         lineModel.pointsShouldDraw = sampledVisibleData(
@@ -182,7 +182,11 @@ extension ChartModel {
         if case .distance = gapStyle, !lineModel.emptyAreas.isEmpty {
             addGapModel()
         }
-        markCenterSelectionForDrawing(in: visibleData.source, within: visibleData.visible, viewSize: viewSize)
+        markCenterSelectionForDrawing(
+            in: visibleData.source,
+            within: visibleData.visible,
+            allowsCenterSelection: allowsCenterSelection
+        )
         let drawnExtrema = drawnYExtrema()
         lineModel.drawnMinY = drawnExtrema?.min
         lineModel.drawnMaxY = drawnExtrema?.max
@@ -193,10 +197,12 @@ extension ChartModel {
     private func markCenterSelectionForDrawing(
         in source: [ChartPointModel],
         within indices: Range<Int>,
-        viewSize: CGSize
+        allowsCenterSelection: Bool
     ) {
         guard hasCenterCrossLine else { return }
-        let selectedPoint = nearestCenterPointIndex(in: source, within: indices, viewSize: viewSize).map { source[$0] }
+        let selectedPoint = allowsCenterSelection
+            ? nearestCenterPointIndex(in: source, within: indices).map { source[$0] }
+            : nil
         let selection = selectedPoint?.copyForDrawing(style: .selection, showsSelectionTooltip: false)
         insertIfMissing(selectedPoint, into: &lineModel.pointsShouldDraw)
 
@@ -537,9 +543,9 @@ extension ChartModel {
 
     /// 从全部原始点查找吸附目标，允许使用符合距离限制的屏外点。
     /// 返回目标点相对中线的 X 位移。无目标时为 nil，已对齐时为零。
-    func centerSnapOffset(viewSize: CGSize) -> CGFloat? {
+    func centerSnapOffset() -> CGFloat? {
         let points = lineModel.points
-        guard let index = nearestCenterPointIndex(in: points, within: points.indices, viewSize: viewSize) else {
+        guard let index = nearestCenterPointIndex(in: points, within: points.indices) else {
             return nil
         }
         return points[index].x - (minX + (maxX - minX) * 0.5)
@@ -549,14 +555,10 @@ extension ChartModel {
     /// 按当前时间限制时先裁掉时段外的候选点；启用 Gap 时拒绝距中线超过阈值的点。
     private func nearestCenterPointIndex(
         in points: [ChartPointModel],
-        within indices: Range<Int>,
-        viewSize: CGSize
+        within indices: Range<Int>
     ) -> Int? {
         let width = maxX - minX
-        let insets = chartContentInsert
-        guard hasCenterCrossLine, width.isFinite, width > 0, !indices.isEmpty,
-              viewSize.width > insets.left + insets.right,
-              viewSize.height > insets.top + insets.bottom else { return nil }
+        guard hasCenterCrossLine, width.isFinite, width > 0, !indices.isEmpty else { return nil }
 
         let centerX = minX + width * 0.5
         var first = indices.lowerBound
