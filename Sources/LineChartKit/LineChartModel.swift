@@ -476,11 +476,19 @@ extension ChartModel {
         return (lower, lower + minimumWidth)
     }
 
-    /// 计算请求窗口的中线留白量，再分别限制左右端点。
+    /// 中线模式限制窗口中心并保留请求跨度，普通模式分别限制左右端点。
     private func constrainedXRange(min: Double, max: Double) -> (min: CGFloat, max: CGFloat) {
-        let padding = centerRangePadding(forWidth: max - min)
-        guard let bounds = xRangeBounds(centerPadding: padding) else { return (min, max) }
-        return (Swift.max(min, bounds.min), Swift.min(max, bounds.max))
+        guard let bounds = xRangeBounds() else { return (min, max) }
+        let width = max - min
+        let padding = centerRangePadding(forWidth: width)
+        guard hasCenterCrossLine, width.isFinite, width >= 0, bounds.min <= bounds.max else {
+            return (Swift.max(min, bounds.min - padding), Swift.min(max, bounds.max + padding))
+        }
+
+        let center: CGFloat = min + padding
+        let clampedCenter = Swift.min(Swift.max(center, bounds.min), bounds.max)
+        guard clampedCenter != center else { return (min, max) }
+        return (clampedCenter - padding, clampedCenter + padding)
     }
 
     /// 中线开启时返回半个窗口的留白宽度，使边缘点也可居中。参数和返回值均使用 X 轴单位。
@@ -703,9 +711,9 @@ public enum YRangeType{
 public enum XRangeType{
     /// 不限制窗口的 X 轴边界。
     case unlimited
-    /// 使用首尾数据点作为 X 轴边界。启用中线后，两侧各允许超出半个窗口宽度。
+    /// 使用首尾数据点作为 X 轴边界。启用中线后，限制的是窗口中心，两侧各允许留出半个窗口宽度。
     case limitedByData
-    /// 使用当前时间向前指定秒数作为 X 轴区间。启用中线后，两侧各允许超出半个窗口宽度。
+    /// 使用当前时间向前指定秒数作为 X 轴区间。启用中线后，窗口中心限制在这个区间内。
     case distaceByNow(Double)
 }
 
