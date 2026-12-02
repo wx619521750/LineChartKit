@@ -1546,8 +1546,6 @@ extension LineChartDrawer {
         switch chartModel.rightAxisDataMaxMinStyel {
                 
             case .left(let color, let font, let offset):
-                let trump = rightAxisDataMaxMinDrawY(visibleData: vasivledata,font: font, insert: padding, distance: 0)
-
                 let ys = vasivledata.map { $0.y }
                 let dataMinY = ys.min() ?? 0
                 let dataMaxY = ys.max() ?? 0
@@ -1560,16 +1558,26 @@ extension LineChartDrawer {
                 )
                 let minx = layer.bounds.width - chartModel.chartContentInsert.right+(offset ?? 0)
                 let minstr = formatMaxMin?.min ?? NSAttributedString(string: String(format: "%.1f", dataMinY), attributes: [.foregroundColor:color,.font:font])
-                UIGraphicsPushContext(ctx)
-                let minStrSize = drawText(minstr, point: CGPoint.init(x: minx, y: trump.0), anchor: .maxxcentery,backgroundColor: .white.withAlphaComponent(0.8),cornerRadius: 0,padding: padding)
-                UIGraphicsPopContext()
-                ctx.strokePath()
                 let maxx = layer.bounds.width - chartModel.chartContentInsert.right+(offset ?? 0)
                 let maxstr = formatMaxMin?.max ?? NSAttributedString(string: String(format: "%.1f", dataMaxY), attributes: [.foregroundColor:color,.font:font])
-                UIGraphicsPushContext(ctx)
-                let maxStrSize = drawText(maxstr, point: CGPoint.init(x: maxx, y: trump.1), anchor: .maxxcentery,backgroundColor: .white.withAlphaComponent(0.8),cornerRadius: 0,padding: padding)
-                UIGraphicsPopContext()
-                ctx.strokePath()
+                let positions = rightAxisDataMaxMinDrawY(
+                    dataMinY: dataMinY, dataMaxY: dataMaxY,
+                    labels: (min: minstr, max: maxstr), insert: padding, distance: 0
+                )
+                var minStrSize = CGSize.zero
+                if let y = positions.min {
+                    UIGraphicsPushContext(ctx)
+                    minStrSize = drawText(minstr, point: CGPoint(x: minx, y: y), anchor: .maxxcentery, backgroundColor: .white.withAlphaComponent(0.8), cornerRadius: 0, padding: padding)
+                    UIGraphicsPopContext()
+                    ctx.strokePath()
+                }
+                var maxStrSize = CGSize.zero
+                if let y = positions.max {
+                    UIGraphicsPushContext(ctx)
+                    maxStrSize = drawText(maxstr, point: CGPoint(x: maxx, y: y), anchor: .maxxcentery, backgroundColor: .white.withAlphaComponent(0.8), cornerRadius: 0, padding: padding)
+                    UIGraphicsPopContext()
+                    ctx.strokePath()
+                }
                 
                 ctx.saveGState()
                 let pointMin = ptPointFromPoint(point: .init(x: 0, y: dataMinY))
@@ -1592,8 +1600,6 @@ extension LineChartDrawer {
                 ctx.restoreGState()
                 break
             case .right(let color, let font, let offset):
-                let trump = rightAxisDataMaxMinDrawY(visibleData: vasivledata,font: font, insert: padding, distance: 0)
-
                 let ys = vasivledata.map { $0.y }
                 let dataMinY = ys.min() ?? 0
                 let dataMaxY = ys.max() ?? 0
@@ -1606,16 +1612,24 @@ extension LineChartDrawer {
                 )
                 let minx = layer.bounds.width - chartModel.chartContentInsert.right+(offset ?? 0)
                 let minstr = formatMaxMin?.min ?? NSAttributedString(string: "\(dataMinY)", attributes: [.foregroundColor:color,.font:font])
-                UIGraphicsPushContext(ctx)
-                let _ = drawText(minstr, point: CGPoint.init(x: minx, y: trump.0), anchor: .minxcentery,backgroundColor: .white.withAlphaComponent(0.8),cornerRadius: 0,padding: padding)
-                UIGraphicsPopContext()
-                ctx.strokePath()
                 let maxx = layer.bounds.width - chartModel.chartContentInsert.right+(offset ?? 0)
                 let maxstr = formatMaxMin?.max ?? NSAttributedString(string: "\(dataMaxY)", attributes: [.foregroundColor:color,.font:font])
-                UIGraphicsPushContext(ctx)
-                let _ = drawText(maxstr, point: CGPoint.init(x: maxx, y: trump.1), anchor: .minxcentery,backgroundColor: .white.withAlphaComponent(0.8),cornerRadius: 0,padding: padding)
-                UIGraphicsPopContext()
-                ctx.strokePath()
+                let positions = rightAxisDataMaxMinDrawY(
+                    dataMinY: dataMinY, dataMaxY: dataMaxY,
+                    labels: (min: minstr, max: maxstr), insert: padding, distance: 0
+                )
+                if let y = positions.min {
+                    UIGraphicsPushContext(ctx)
+                    _ = drawText(minstr, point: CGPoint(x: minx, y: y), anchor: .minxcentery, backgroundColor: .white.withAlphaComponent(0.8), cornerRadius: 0, padding: padding)
+                    UIGraphicsPopContext()
+                    ctx.strokePath()
+                }
+                if let y = positions.max {
+                    UIGraphicsPushContext(ctx)
+                    _ = drawText(maxstr, point: CGPoint(x: maxx, y: y), anchor: .minxcentery, backgroundColor: .white.withAlphaComponent(0.8), cornerRadius: 0, padding: padding)
+                    UIGraphicsPopContext()
+                    ctx.strokePath()
+                }
                 
                 ctx.saveGState()
                 let pointMin = ptPointFromPoint(point: .init(x: 0, y: dataMinY))
@@ -1711,57 +1725,43 @@ extension LineChartDrawer {
         }
     }
 
-    /// 计算右侧数据最值标签避免越界和互相重叠后的 Y 坐标。
-    func rightAxisDataMaxMinDrawY(visibleData:[ChartPointModel], font:UIFont,insert:UIEdgeInsets,distance:Double)->(Double,Double){
-        let strSize = NSAttributedString(string: "00.00", attributes: [.font:font]).size()
-        let ys = visibleData.map { $0.y }
-        let dataMinY = ys.min() ?? 0
-        let dataMaxY = ys.max() ?? 0
-        let minY = ptPointFromPoint(point: .init(x: 0, y: dataMinY)).y
-        let maxY = ptPointFromPoint(point: .init(x: 0, y: dataMaxY)).y
-        let halfLabelHeight = strSize.height * 0.5 + insert.bottom
-        let bottomLimit = layer.bounds.height - chartModel.chartContentInsert.bottom - halfLabelHeight
-        let topLimit = chartModel.chartContentInsert.top + halfLabelHeight
-        let requiredSpacing = strSize.height + insert.bottom * 2 + distance
+    /// 用实际富文本的高度计算最值标签的边界和间距。
+    func rightAxisDataMaxMinDrawY(
+        dataMinY: Double,
+        dataMaxY: Double,
+        labels: (min: NSAttributedString, max: NSAttributedString),
+        insert: UIEdgeInsets,
+        distance: CGFloat
+    ) -> (min: CGFloat?, max: CGFloat?) {
+        let minY = ptPointFromPoint(point: CGPoint(x: 0, y: dataMinY)).y
+        let maxY = ptPointFromPoint(point: CGPoint(x: 0, y: dataMaxY)).y
+        let verticalPadding = insert.top + insert.bottom
+        let minHeight = labels.min.size().height + verticalPadding
+        let maxHeight = labels.max.size().height + verticalPadding
+        let top = chartModel.chartContentInsert.top
+        let bottom = layer.bounds.height - chartModel.chartContentInsert.bottom
+        let availableHeight = bottom - top
 
-        if minY >= bottomLimit {
-            return positionsPinnedToBottom(minY: bottomLimit, maxY: maxY, spacing: requiredSpacing)
+        func boundedCenter(_ y: CGFloat, height: CGFloat) -> CGFloat? {
+            guard height > 0, height <= availableHeight else { return nil }
+            let centerY = y.isFinite ? y : (top + bottom) * 0.5
+            return min(max(centerY, top + height * 0.5), bottom - height * 0.5)
         }
-        if maxY <= topLimit {
-            return positionsPinnedToTop(minY: minY, maxY: topLimit, spacing: requiredSpacing)
-        }
-        guard minY - maxY < requiredSpacing + distance else { return (minY, maxY) }
 
-        let centerY = (minY + maxY) * 0.5
-        let adjustedMinY = centerY + requiredSpacing * 0.5
-        let adjustedMaxY = centerY - requiredSpacing * 0.5
-        if adjustedMinY >= bottomLimit {
-            return positionsPinnedToBottom(minY: bottomLimit, maxY: adjustedMaxY, spacing: requiredSpacing)
-        }
-        if adjustedMaxY <= topLimit {
-            return positionsPinnedToTop(minY: adjustedMinY, maxY: topLimit, spacing: requiredSpacing)
-        }
-        return (adjustedMinY, adjustedMaxY)
+        let minCenter = boundedCenter(minY, height: minHeight)
+        let maxCenter = boundedCenter(maxY, height: maxHeight)
+        guard let minCenter, let maxCenter else { return (minCenter, maxCenter) }
+
+        let spareHeight = availableHeight - minHeight - maxHeight
+        guard spareHeight >= 0 else { return (nil, maxCenter) }
+        let spacing = (minHeight + maxHeight) * 0.5 + min(distance, spareHeight)
+        guard minCenter - maxCenter < spacing else { return (minCenter, maxCenter) }
+
+        let preferredMax = (minCenter + maxCenter - spacing) * 0.5
+        let adjustedMax = min(max(preferredMax, top + maxHeight * 0.5), bottom - minHeight * 0.5 - spacing)
+        return (adjustedMax + spacing, adjustedMax)
     }
 
-    /// 在下边界固定最小值标签，并保证两个标签之间的间距。
-    private func positionsPinnedToBottom(
-        minY: CGFloat,
-        maxY: CGFloat,
-        spacing: CGFloat
-    ) -> (Double, Double) {
-        (Double(minY), Double(maxY >= minY - spacing ? minY - spacing : maxY))
-    }
-
-    /// 在上边界固定最大值标签，并保证两个标签之间的间距。
-    private func positionsPinnedToTop(
-        minY: CGFloat,
-        maxY: CGFloat,
-        spacing: CGFloat
-    ) -> (Double, Double) {
-        (Double(minY <= maxY + spacing ? maxY + spacing : minY), Double(maxY))
-    }
-    
     /// 获取水平参考线代理文本，未实现代理时生成默认富文本。
     func horizontalLineAttributedText(_ line: HorizontalLine, color: UIColor, font: UIFont) -> NSAttributedString {
         if let text = chartView.delegate?.lineChartViewHLineFormatAttributeStr?(
