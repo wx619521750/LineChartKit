@@ -91,8 +91,8 @@ import UIKit
     /// 在 Core Animation 提供的上下文中更新模型并完成整张图表绘制。
     public override func draw(_ layer: CALayer, in ctx: CGContext) {
         super.draw(layer, in: ctx)
-        let visibleData = dealModels()
-        drawer.draw(layer: layer, ctx: ctx, chartModel: chartModel, visibleData: visibleData)
+        dealModels()
+        drawer.draw(layer: layer, ctx: ctx, chartModel: chartModel)
     }
 
     /// 保留 UIView 的矩形绘制入口，由图层代理绘制入口负责实际绘制。
@@ -173,26 +173,36 @@ extension LineChartView {
     }
 
     /// 根据当前可视范围生成最终参与绘制的数据模型。
-    @discardableResult
-    func dealModels() -> [ChartPointModel] {
-        let visibleData = visibleDataForCurrentRange()
-        updateYRange(using: visibleData)
+    func dealModels() {
+        let lineModel = chartModel.lineModel
+        let source = lineModel.points
+        let ranges = visiblePointRanges(in: source)
+        let visibleData = source[ranges.includingReferences]
+        let statistics = visibleYStatistics(in: visibleData)
+        let range = yRange(using: statistics.extrema)
+        chartModel.minY = range.min
+        chartModel.maxY = range.max
+        lineModel.visibleAverageY = statistics.average
         updateGapAreas(using: visibleData)
         delegate?.lineChartViewYRangeChanged?(chartView: self, min: chartModel.minY, max: chartModel.maxY)
-        chartModel.lineModel.pointsShouldDraw = sampledVisibleData(preservingPointsFrom: visibleData)
-        if case .distance = chartModel.gapStyle, !chartModel.lineModel.emptyAreas.isEmpty {
+
+        lineModel.pointsShouldDraw = sampledVisibleData(
+            visibleIndices: ranges.visible,
+            indicesIncludingReferences: ranges.includingReferences
+        )
+        if case .distance = chartModel.gapStyle, !lineModel.emptyAreas.isEmpty {
             addGapModel()
         }
-        markCenterSelectionForDrawing(using: visibleData)
-        return visibleData
+        markCenterSelectionForDrawing(in: source, within: ranges.visible)
+        let drawnExtrema = drawnYExtrema()
+        lineModel.drawnMinY = drawnExtrema?.min
+        lineModel.drawnMaxY = drawnExtrema?.max
     }
 
-    private func markCenterSelectionForDrawing(using visibleData: [ChartPointModel]) {
+    private func markCenterSelectionForDrawing(in source: [ChartPointModel], within indices: Range<Int>) {
         guard chartModel.hasCenterCrossLine else { return }
         let lineModel = chartModel.lineModel
-        let selectedPoint = nearestCenterPoint(in: visibleData).flatMap { point in
-            (chartModel.minX...chartModel.maxX).contains(point.x) ? point : nil
-        }
+        let selectedPoint = nearestCenterPointIndex(in: source, within: indices).map { source[$0] }
         let selection = selectedPoint?.copyForDrawing(style: .selection, showsSelectionTooltip: false)
         insertIfMissing(selectedPoint, into: &lineModel.pointsShouldDraw)
 
@@ -207,12 +217,26 @@ extension LineChartView {
         }
     }
 
-    /// 获取当前 X 轴窗口内的数据，并为平滑曲线保留额外参考点。
-    private func visibleDataForCurrentRange() -> [ChartPointModel] {
-        points(
-            in: chartModel.minX...chartModel.maxX,
-            from: chartModel.lineModel.points
-        )
+    /// 返回可视范围，以及包含曲线边界参考点的范围。
+    private func visiblePointRanges(
+        in source: [ChartPointModel]
+    ) -> (visible: Range<Int>, includingReferences: Range<Int>) {
+        let minX = chartModel.minX
+        let maxX = chartModel.maxX
+        let first = lowerBoundIndex(for: minX, in: source)
+        let end = upperBoundIndex(for: maxX, in: source)
+        guard first <= end, !source.isEmpty else { return (0..<0, 0..<0) }
+        let visibleIndices = first..<end
+
+        let afterMin = first < source.count && source[first].x == minX
+            ? upperBoundIndex(for: minX, in: source) : first
+        let atMax = end > 0 && source[end - 1].x == maxX
+            ? lowerBoundIndex(for: maxX, in: source) : end
+        let extra = curveReferencePointCount() - 1
+        let start = max(0, afterMin - 1 - extra)
+        let last = min(source.count - 1, atMax + extra)
+        let indicesWithReferences = start <= last ? start..<(last + 1) : visibleIndices
+        return (visibleIndices, indicesWithReferences)
     }
 
     /// 从指定有序数据中截取范围内的点，并保留曲线计算所需的边界参考点。
@@ -220,14 +244,21 @@ extension LineChartView {
         in range: ClosedRange<CGFloat>,
         from points: [ChartPointModel]
     ) -> [ChartPointModel] {
-        guard !points.isEmpty else { return [] }
+        Array(points[pointIndices(in: range, from: points)])
+    }
+
+    private func pointIndices(
+        in range: ClosedRange<CGFloat>,
+        from points: [ChartPointModel]
+    ) -> Range<Int> {
+        guard !points.isEmpty else { return 0..<0 }
 
         let extraReferenceCount = curveReferencePointCount() - 1
         let leftIndex = max(0, upperBoundIndex(for: range.lowerBound, in: points) - 1)
         let rightIndex = min(points.count - 1, lowerBoundIndex(for: range.upperBound, in: points))
         let startIndex = max(0, leftIndex - extraReferenceCount)
         let endIndex = min(points.count - 1, rightIndex + extraReferenceCount)
-        return Array(points[startIndex...endIndex])
+        return min(startIndex, endIndex)..<(endIndex + 1)
     }
 
     /// 返回当前曲线算法在可视区两侧需要保留的参考点数量。
@@ -240,39 +271,69 @@ extension LineChartView {
         }
     }
 
-    /// 使用可视数据更新图表的 Y 轴范围。
-    private func updateYRange(using visibleData: [ChartPointModel]) {
-        let range = yRange(using: visibleData)
-        chartModel.minY = range.min
-        chartModel.maxY = range.max
+    private func visibleYStatistics(
+        in points: ArraySlice<ChartPointModel>
+    ) -> (extrema: (min: Double, max: Double), average: CGFloat?) {
+        let needsAverage: Bool
+        switch chartModel.rightAxisDataAvarageStyle {
+        case .left, .right: needsAverage = true
+        default: needsAverage = false
+        }
+        let needsExtrema: Bool
+        switch chartModel.yRangeType {
+        case .fixed, .selfAdaptAll: needsExtrema = false
+        default: needsExtrema = true
+        }
+        guard needsExtrema || needsAverage else { return ((0, 0), nil) }
+
+        let minX = chartModel.minX
+        let maxX = chartModel.maxX
+        var minY = points.first?.y ?? 0
+        var maxY = minY
+        var sum: CGFloat = 0
+        var count = 0
+        for point in points {
+            let y = point.y
+            if needsExtrema {
+                if y < minY { minY = y }
+                if y > maxY { maxY = y }
+            }
+            if needsAverage, point.x >= minX, point.x <= maxX, point.dataType == .data {
+                sum += y
+                count += 1
+            }
+        }
+        return ((minY, maxY), count > 0 ? sum / CGFloat(count) : nil)
     }
 
-    /// 按 Y 轴范围配置计算本次绘制使用的最小值和最大值。
-    private func yRange(using visibleData: [ChartPointModel]) -> (min: CGFloat, max: CGFloat) {
+    /// 按 Y 轴配置应用预先计算的范围。
+    private func yRange(using visibleExtrema: (min: Double, max: Double)) -> (min: CGFloat, max: CGFloat) {
+        let (minY, maxY) = visibleExtrema
         switch chartModel.yRangeType {
         case .selfAdaptAll:
-            return yExtrema(in: chartModel.lineModel.points)
+            let extrema = yExtrema(in: chartModel.lineModel.points)
+            return (extrema?.min ?? 0, extrema?.max ?? 0)
         case .selfAdaptVisible:
-            return yExtrema(in: visibleData)
+            return (minY, maxY)
         case .selfAdaptVisibleWithType(let type):
-            let (minY, maxY) = yExtrema(in: visibleData)
             let padding = min(max((maxY - minY) * 0.3, 0.2), 2)
             let range = (min: CGFloat(minY - padding), max: CGFloat(maxY + padding))
             guard type == .humidity else { return range }
             return (max(0, range.min), min(100, range.max))
         case .fixed(let min, let max):
-            return (CGFloat(min), CGFloat(max))
-        case .selfAdaptVisibleWithMinMax(let min,let max):
-            let (dataMin, dataMax) = yExtrema(in: visibleData)
-            return (CGFloat(Swift.min(min, dataMin)), CGFloat(Swift.max(max, dataMax)))
+            return (min, max)
+        case .selfAdaptVisibleWithMinMax(let min, let max):
+            return (Swift.min(min, minY), Swift.max(max, maxY))
         }
     }
 
-    private func yExtrema(in points: [ChartPointModel]) -> (min: CGFloat, max: CGFloat) {
-        guard let first = points.first else { return (0, 0) }
+    private func yExtrema<S: Sequence>(in points: S) -> (min: Double, max: Double)?
+    where S.Element == ChartPointModel {
+        var iterator = points.makeIterator()
+        guard let first = iterator.next() else { return nil }
         var minimum = first.y
         var maximum = first.y
-        for point in points.dropFirst() {
+        while let point = iterator.next() {
             let y = point.y
             if y < minimum { minimum = y }
             if y > maximum { maximum = y }
@@ -280,8 +341,23 @@ extension LineChartView {
         return (minimum, maximum)
     }
 
+    private func drawnYExtrema() -> (min: Double, max: Double)? {
+        let lineModel = chartModel.lineModel
+        switch chartModel.rightAxisDataMaxMinStyel {
+        case .left, .right:
+            let minX = chartModel.minX
+            let maxX = chartModel.maxX
+            let data = lineModel.pointsShouldDraw.lazy.filter {
+                $0.x >= minX && $0.x <= maxX && $0.dataType == .data
+            }
+            return yExtrema(in: data)
+        default:
+            return nil
+        }
+    }
+
     /// 根据 Gap 配置更新当前可视范围内的空数据区域。
-    private func updateGapAreas(using visibleData: [ChartPointModel]) {
+    private func updateGapAreas(using visibleData: ArraySlice<ChartPointModel>) {
         switch chartModel.gapStyle {
         case .none:
             chartModel.lineModel.emptyAreas.removeAll()
@@ -291,12 +367,12 @@ extension LineChartView {
     }
 
     /// 找出相邻点 X 距离超过阈值的区间并转换为 Gap 模型。
-    func filterPointsByXDistance(_ points: [ChartPointModel], threshold: CGFloat) -> [horizontalEmptyAreaModel] {
+    func filterPointsByXDistance(_ points: ArraySlice<ChartPointModel>, threshold: CGFloat) -> [horizontalEmptyAreaModel] {
 
         guard threshold > 0, points.count > 1 else { return [] }
 
         var result: [horizontalEmptyAreaModel] = []
-        var previousX = points[0].x
+        var previousX = points[points.startIndex].x
         for point in points.dropFirst() {
             let x = point.x
             if x - previousX > threshold, point.dataType == .data {
@@ -334,9 +410,15 @@ extension LineChartView {
     }
 
     /// 截取可视范围的采样点，并补回需要高亮的原始数据点。
-    private func sampledVisibleData(preservingPointsFrom visibleData: [ChartPointModel]) -> [ChartPointModel] {
+    private func sampledVisibleData(
+        visibleIndices: Range<Int>,
+        indicesIncludingReferences: Range<Int>
+    ) -> [ChartPointModel] {
         ensureSamplingCache()
-        guard !sampledPointsCache.isEmpty else { return visibleData }
+        let source = chartModel.lineModel.points
+        guard !sampledPointsCache.isEmpty else {
+            return Array(source[indicesIncludingReferences.clamped(to: source.indices)])
+        }
 
         var result = points(
             in: chartModel.minX...chartModel.maxX,
@@ -344,10 +426,8 @@ extension LineChartView {
         )
         if !chartModel.hasCenterCrossLine {
             // 选中状态保留在原始数据中，可视区的选中点需要补回采样结果。
-            let source = chartModel.lineModel.points
-            let first = lowerBoundIndex(for: chartModel.minX, in: source)
-            let end = upperBoundIndex(for: chartModel.maxX, in: source)
-            let markedPoint = source[first..<end].first { $0.style != .normal }
+            let indices = visibleIndices.clamped(to: source.indices)
+            let markedPoint = source[indices].first { $0.style != .normal }
             insertIfMissing(markedPoint, into: &result)
         }
         return result
@@ -363,9 +443,7 @@ extension LineChartView {
     private func isSamplingCacheValid() -> Bool {
         let source = chartModel.lineModel.points
         guard !sampledPointsCache.isEmpty,
-              samplingSourceCount == source.count,
-              samplingSourceFirstIdentifier == source.first.map({ ObjectIdentifier($0) }),
-              samplingSourceLastIdentifier == source.last.map({ ObjectIdentifier($0) }),
+              samplingSourceMatches(source),
               let cacheMinX = samplingCacheMinX,
               let cacheMaxX = samplingCacheMaxX else { return false }
 
@@ -378,37 +456,110 @@ extension LineChartView {
         return scale >= 0.5 && scale <= 2
     }
 
-    /// 对当前窗口左右各扩展一屏并生成一次固定的 LTTB 采样缓存。
+    private func samplingSourceMatches(_ source: [ChartPointModel]) -> Bool {
+        samplingSourceCount == source.count
+            && samplingSourceFirstIdentifier == source.first.map { ObjectIdentifier($0) }
+            && samplingSourceLastIdentifier == source.last.map { ObjectIdentifier($0) }
+    }
+
+    /// 对当前窗口左右各扩展一屏。等宽平移时复用重叠区并采样新进入的数据。
     private func rebuildSamplingCache() {
         let source = chartModel.lineModel.points
-        samplingSourceCount = source.count
-        samplingSourceFirstIdentifier = source.first.map { ObjectIdentifier($0) }
-        samplingSourceLastIdentifier = source.last.map { ObjectIdentifier($0) }
-
         let visibleRange = chartModel.maxX - chartModel.minX
         guard !source.isEmpty, visibleRange > 0 else {
-            sampledPointsCache.removeAll(keepingCapacity: true)
-            samplingCacheMinX = nil
-            samplingCacheMaxX = nil
-            samplingBaseVisibleRange = 0
+            invalidateSamplingCache()
             return
         }
 
         let overscanDistance = visibleRange * samplingOverscanScreenCount
-        let cacheMinX = chartModel.minX - overscanDistance
-        let cacheMaxX = chartModel.maxX + overscanDistance
-        let expandedData = points(in: cacheMinX...cacheMaxX, from: source)
-        // 全量窗口通常只覆盖一屏真实数据，左右留白不占采样预算。
-        let dataMinX = expandedData.first?.x ?? cacheMinX
-        let dataMaxX = expandedData.last?.x ?? cacheMaxX
-        let coveredWidth = min(cacheMaxX, dataMaxX) - max(cacheMinX, dataMinX)
-        let screenCount = min(1 + samplingOverscanScreenCount * 2, max(1, coveredWidth / visibleRange))
-        let threshold = Int(ceil(CGFloat(samplingTargetPointCount) * screenCount))
+        let cacheRange = (chartModel.minX - overscanDistance)...(chartModel.maxX + overscanDistance)
 
-        sampledPointsCache = resampleLTTB(data: expandedData, threshold: threshold)
-        samplingCacheMinX = cacheMinX
-        samplingCacheMaxX = cacheMaxX
+        if let extended = extendSamplingCache(to: cacheRange, from: source, visibleRange: visibleRange) {
+            sampledPointsCache = extended
+        } else {
+            let expandedData = points(in: cacheRange, from: source)
+            let budget = samplingBudget(for: expandedData, in: cacheRange, visibleRange: visibleRange)
+            sampledPointsCache = resampleLTTB(data: expandedData, threshold: max(samplingTargetPointCount, budget))
+        }
+
+        samplingSourceCount = source.count
+        samplingSourceFirstIdentifier = source.first.map { ObjectIdentifier($0) }
+        samplingSourceLastIdentifier = source.last.map { ObjectIdentifier($0) }
+        samplingCacheMinX = cacheRange.lowerBound
+        samplingCacheMaxX = cacheRange.upperBound
         samplingBaseVisibleRange = visibleRange
+    }
+
+    private func samplingBudget(
+        for data: [ChartPointModel], in range: ClosedRange<CGFloat>, visibleRange: CGFloat
+    ) -> Int {
+        let minX = max(range.lowerBound, data.first?.x ?? range.lowerBound)
+        let maxX = min(range.upperBound, data.last?.x ?? range.upperBound)
+        let screens = min(1 + samplingOverscanScreenCount * 2, max(0, (maxX - minX) / visibleRange))
+        return Int(ceil(CGFloat(samplingTargetPointCount) * screens))
+    }
+
+    private func extendSamplingCache(
+        to range: ClosedRange<CGFloat>, from source: [ChartPointModel], visibleRange: CGFloat
+    ) -> [ChartPointModel]? {
+        let tolerance = max(visibleRange * 0.000001, 0.0001)
+        guard !isPinchingChart, !sampledPointsCache.isEmpty, samplingSourceMatches(source),
+              abs(visibleRange - samplingBaseVisibleRange) <= tolerance,
+              let oldMinX = samplingCacheMinX, let oldMaxX = samplingCacheMaxX else { return nil }
+
+        let overlapMin = max(range.lowerBound, oldMinX)
+        let overlapMax = min(range.upperBound, oldMaxX)
+        guard overlapMin < overlapMax else { return nil }
+
+        let overlap = retainedSampleIndices(in: overlapMin...overlapMax, from: sampledPointsCache)
+        var merged = Array(sampledPointsCache[overlap])
+        if range.lowerBound < oldMinX, let anchor = merged.first {
+            let incomingRange = range.lowerBound...oldMinX
+            let boundary = min(oldMinX, anchor.x)
+            let incoming = Array(points(in: incomingRange, from: source).prefix { $0.x < boundary })
+            let budget = max(2, samplingBudget(for: incoming, in: incomingRange, visibleRange: visibleRange))
+            let samples = resampleLTTB(data: incoming + [anchor], threshold: budget + 1)
+            merged.insert(contentsOf: samples.dropLast(), at: 0)
+        }
+        if range.upperBound > oldMaxX, let anchor = merged.last {
+            let incomingRange = oldMaxX...range.upperBound
+            let boundary = max(oldMaxX, anchor.x)
+            let incoming = Array(points(in: incomingRange, from: source).drop { $0.x <= boundary })
+            let budget = max(2, samplingBudget(for: incoming, in: incomingRange, visibleRange: visibleRange))
+            let samples = resampleLTTB(data: [anchor] + incoming, threshold: budget + 1)
+            merged.append(contentsOf: samples.dropFirst())
+        }
+
+        return compactSamplingOverscan(merged)
+    }
+
+    /// 保留范围内的全部旧点（包括边界上相同 X 的点）和曲线参考点。
+    private func retainedSampleIndices(
+        in range: ClosedRange<CGFloat>, from samples: [ChartPointModel]
+    ) -> Range<Int> {
+        let references = pointIndices(in: range, from: samples)
+        let first = lowerBoundIndex(for: range.lowerBound, in: samples)
+        let end = upperBoundIndex(for: range.upperBound, in: samples)
+        return min(first, references.lowerBound)..<max(end, references.upperBound)
+    }
+
+    /// 缓存预算不足时，只从屏外已有的采样点中重新取点，保留屏内和曲线参考点。
+    private func compactSamplingOverscan(_ samples: [ChartPointModel]) -> [ChartPointModel] {
+        let target = Int(ceil(CGFloat(samplingTargetPointCount) * (1 + samplingOverscanScreenCount * 2))) + 2
+        guard samples.count > target else { return samples }
+
+        let visible = retainedSampleIndices(in: chartModel.minX...chartModel.maxX, from: samples)
+        let before = samples[..<visible.lowerBound]
+        let after = samples[visible.upperBound...]
+        let offscreenCount = before.count + after.count
+        guard offscreenCount > 0 else { return samples }
+
+        let remaining = max(0, target - visible.count)
+        let leftBudget = Int(CGFloat(remaining) * CGFloat(before.count) / CGFloat(offscreenCount))
+        var result = resampleLTTB(data: Array(before), threshold: max(3, leftBudget))
+        result.append(contentsOf: samples[visible])
+        result.append(contentsOf: resampleLTTB(data: Array(after), threshold: max(3, remaining - leftBudget)))
+        return result
     }
 
     /// 对扩展可视范围执行一次 LTTB，结果会一直复用到缓存失效。
@@ -505,9 +656,11 @@ extension LineChartView {
     }
 
     /// 返回第一个 X 大于等于目标值的数据索引。
-    private func lowerBoundIndex(for x: CGFloat, in points: [ChartPointModel]) -> Int {
-        var lower = 0
-        var upper = points.count
+    private func lowerBoundIndex(
+        for x: CGFloat, in points: [ChartPointModel], within indices: Range<Int>? = nil
+    ) -> Int {
+        var lower = indices?.lowerBound ?? 0
+        var upper = indices?.upperBound ?? points.count
         while lower < upper {
             let middle = lower + (upper - lower) / 2
             if points[middle].x < x {
@@ -738,52 +891,53 @@ extension LineChartView {
 extension LineChartView {
 
     /// 在已按 X 排序的原始点中查找中线两侧最近的有效数据点。
-    private func nearestCenterPoint(in points: [ChartPointModel]) -> ChartPointModel? {
+    private func nearestCenterPointIndex(in points: [ChartPointModel], within indices: Range<Int>) -> Int? {
         let width = chartModel.maxX - chartModel.minX
         let insets = chartModel.chartContentInsert
-        guard chartModel.hasCenterCrossLine, width.isFinite, width > 0,
-              let firstX = points.first?.x, let lastX = points.last?.x,
+        guard chartModel.hasCenterCrossLine, width.isFinite, width > 0, !indices.isEmpty,
               bounds.width > insets.left + insets.right,
               bounds.height > insets.top + insets.bottom else { return nil }
 
         let centerX = chartModel.minX + width * 0.5
-        var first = 0
-        var end = points.count
+        var first = indices.lowerBound
+        var end = indices.upperBound
         if case .distaceByNow = chartModel.XRangeType, let limits = xRangeBounds() {
-            if firstX < limits.min { first = lowerBoundIndex(for: limits.min, in: points) }
-            if lastX > limits.max { end = upperBoundIndex(for: limits.max, in: points) }
+            if points[first].x < limits.min { first = max(first, lowerBoundIndex(for: limits.min, in: points)) }
+            if points[end - 1].x > limits.max { end = min(end, upperBoundIndex(for: limits.max, in: points)) }
             guard first < end else { return nil }
         }
 
-        let split = min(max(lowerBoundIndex(for: centerX, in: points), first), end)
+        let split = lowerBoundIndex(for: centerX, in: points, within: first..<end)
         var left = split - 1
         var right = split
         while left >= first, points[left].dataType != .data { left -= 1 }
         while right < end, points[right].dataType != .data { right += 1 }
-        let point: ChartPointModel
+        let index: Int
         switch (left >= first, right < end) {
         case (true, true):
-            point = centerX - points[left].x <= points[right].x - centerX ? points[left] : points[right]
+            index = centerX - points[left].x <= points[right].x - centerX ? left : right
         case (true, false):
-            point = points[left]
+            index = left
         case (false, true):
-            point = points[right]
+            index = right
         case (false, false):
             return nil
         }
         if case .distance(let gapDistance) = chartModel.gapStyle,
-           abs(point.x - centerX) > gapDistance { return nil }
-        return point
+           abs(points[index].x - centerX) > gapDistance { return nil }
+        return index
     }
 
     /// 拖动、惯性或缩放结束后，按最终范围吸附到符合距离限制的最近数据点。
     private func startCenterSnap() {
         guard chartModel.hasCenterCrossLine else { return }
-        // 手势结束可能早于下一帧绘制，直接用最终范围查找原始数据。
-        guard let point = nearestCenterPoint(in: chartModel.lineModel.points) else {
+        let lineModel = chartModel.lineModel
+        // 手势结束可能早于下一帧绘制，用最终范围查找，空白窗口也能对齐到相邻数据。
+        guard let index = nearestCenterPointIndex(in: lineModel.points, within: lineModel.points.indices) else {
             setNeedsDisplay()
             return
         }
+        let point = lineModel.points[index]
         let minX = chartModel.minX
         let maxX = chartModel.maxX
         let offset = point.x - (minX + (maxX - minX) * 0.5)

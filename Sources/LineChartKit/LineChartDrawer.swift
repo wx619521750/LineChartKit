@@ -25,21 +25,20 @@ class LineChartDrawer {
     func draw(
         layer: CALayer,
         ctx: CGContext,
-        chartModel: ChartModel,
-        visibleData: [ChartPointModel]
+        chartModel: ChartModel
     ) {
         self.chartModel = chartModel
         self.layer = layer
-        drawAxis(layer: layer, ctx: ctx, chartModel: chartModel, data: chartModel.lineModel.pointsShouldDraw)
-        drawLine(layer: layer, ctx: ctx, chartModel: chartModel, data: chartModel.lineModel.pointsShouldDraw)
+        drawAxis(ctx: ctx)
+        drawLine(ctx: ctx)
         if case .distance = chartModel.gapStyle, !chartModel.lineModel.emptyAreas.isEmpty {
-            drawEmptyArea(layer: layer, ctx: ctx, chartModel: chartModel, data: chartModel.lineModel.pointsShouldDraw)
+            drawEmptyArea(ctx: ctx)
         }
-        drawAxisLable(layer: layer, ctx: ctx, chartModel: chartModel, data: chartModel.lineModel.pointsShouldDraw)
-        drawAxisMaxMinLable(layer: layer, ctx: ctx, chartModel: chartModel, data: chartModel.lineModel.pointsShouldDraw)
-        drawAxisDataMaxMinLable(layer: layer, ctx: ctx, chartModel: chartModel, data: chartModel.lineModel.pointsShouldDraw)
-        drawAxisDataAverageLabel(layer: layer, ctx: ctx, chartModel: chartModel, data: visibleData)
-        drawHVLine(layer: layer, ctx: ctx, chartModel: chartModel, data: chartModel.lineModel.pointsShouldDraw)
+        drawAxisLable(ctx: ctx)
+        drawAxisMaxMinLable(ctx: ctx)
+        drawAxisDataMaxMinLable(ctx: ctx)
+        drawAxisDataAverageLabel(ctx: ctx)
+        drawHVLine(ctx: ctx)
         drawSelection(ctx: ctx)
     }
 }
@@ -49,7 +48,7 @@ class LineChartDrawer {
 extension LineChartDrawer {
 
     /// 根据四个方向的轴线配置绘制图表边界轴线。
-    func drawAxis(layer:CALayer,ctx:CGContext,chartModel:ChartModel,data:[ChartPointModel]){
+    func drawAxis(ctx: CGContext) {
         ctx.saveGState()
         switch chartModel.topAxisLineStyle {
         case .line(let width, let color):
@@ -177,12 +176,11 @@ extension LineChartDrawer {
 extension LineChartDrawer {
 
     /// 生成曲线路径，并绘制背景渐变、阴影和按区域分色的线条。
-    func drawLine(layer:CALayer,ctx:CGContext,chartModel:ChartModel,data:[ChartPointModel]){
-        guard data.count>0 else{
-            return
-        }
+    func drawLine(ctx: CGContext) {
+        guard !chartModel.lineModel.pointsShouldDraw.isEmpty else { return }
         ctx.saveGState()
-        let lineWidth:CGFloat = getLineWidth()
+        defer { ctx.restoreGState() }
+        let lineWidth = getLineWidth()
 
         let clipRect = CGRect(
             x: chartModel.chartContentInsert.left,
@@ -203,11 +201,7 @@ extension LineChartDrawer {
             ctx.clip(using: .evenOdd)
         }
 
-        let paths = makeLineAndAreaPaths(
-            layer: layer,
-            chartModel: chartModel,
-            data: data
-        )
+        let paths = makeLineAndAreaPaths()
 
         if let areaPath = paths.areaPath,
            let verticalBGColorRnages = chartModel.verticalBGColorRnages,
@@ -228,16 +222,25 @@ extension LineChartDrawer {
             )
         }
 
+        ctx.setLineWidth(lineWidth)
+        let lineColor: UIColor
         switch chartModel.lineModel.datalineStyle {
-        case .straight(let width, _):
-            ctx.setLineWidth(width)
-        case .bezier(let width, _), .monotoneCubic(let width, _), .catmullRom(let width, _):
-            ctx.setLineWidth(width)
+        case .straight(_, let color):
+            lineColor = color
+        case .bezier(_, let color), .monotoneCubic(_, let color), .catmullRom(_, let color):
+            lineColor = color
             ctx.setLineJoin(.round)
             ctx.setLineCap(.round)
         }
 
         let colorRanges = chartModel.verticalColorRnages
+        if colorRanges.isEmpty {
+            ctx.setStrokeColor(lineColor.cgColor)
+            ctx.addPath(paths.linePath)
+            ctx.strokePath()
+            return
+        }
+
         let solidColors = colorRanges.allSatisfy { $0.topColor.cgColor == $0.bottomColor.cgColor }
         if !solidColors {
             ctx.addPath(paths.linePath)
@@ -275,9 +278,6 @@ extension LineChartDrawer {
                 ctx.drawLinearGradient(gradient, start: CGPoint(x: 0, y: topY), end: CGPoint(x: 0, y: bottomY), options: [])
             }
         }
-
-        ctx.restoreGState()
-        
     }
 
     /// 单独描边生成阴影，避免后续线条渐变的裁剪路径把阴影一并裁掉。
@@ -300,11 +300,8 @@ extension LineChartDrawer {
 
     //一次遍历生成曲线路径和曲线下方面积路径，避免背景和线条重复计算贝塞尔曲线
     /// 一次遍历同时生成曲线描边路径和曲线下方面积路径。
-    private func makeLineAndAreaPaths(
-        layer: CALayer,
-        chartModel: ChartModel,
-        data: [ChartPointModel]
-    ) -> (linePath: CGPath, areaPath: CGPath?) {
+    private func makeLineAndAreaPaths() -> (linePath: CGPath, areaPath: CGPath?) {
+        let data = chartModel.lineModel.pointsShouldDraw
         let segments: [[ChartPointModel]]
         switch chartModel.gapStyle {
         case .none:
@@ -703,7 +700,7 @@ extension LineChartDrawer {
     }
     
     //绘制空数据区域
-    func drawEmptyArea(layer:CALayer,ctx:CGContext,chartModel:ChartModel,data:[ChartPointModel]){
+    func drawEmptyArea(ctx: CGContext) {
         ctx.saveGState()
 
         let clipRect = CGRect(
@@ -762,7 +759,7 @@ extension LineChartDrawer {
 extension LineChartDrawer {
 
     /// 绘制模型中配置的全部水平参考线和垂直参考线。
-    func drawHVLine(layer:CALayer,ctx:CGContext,chartModel:ChartModel,data:[ChartPointModel]){
+    func drawHVLine(ctx: CGContext) {
         for horizontalLine in chartModel.horizontalLines {
             drawHorizontalLine(horizontalLine, ctx: ctx)
         }
@@ -1115,7 +1112,7 @@ extension LineChartDrawer {
 extension LineChartDrawer {
 
     /// 绘制底部和右侧坐标轴的刻度文字。
-    func drawAxisLable(layer:CALayer,ctx:CGContext,chartModel:ChartModel,data:[ChartPointModel]){
+    func drawAxisLable(ctx: CGContext) {
         ctx.saveGState()
         defer { ctx.restoreGState() }
 
@@ -1465,7 +1462,7 @@ extension LineChartDrawer {
     }
     
     /// 绘制坐标轴当前显示范围的首尾最大最小值标签。
-    func drawAxisMaxMinLable(layer:CALayer,ctx:CGContext,chartModel:ChartModel,data:[ChartPointModel]){
+    func drawAxisMaxMinLable(ctx: CGContext) {
         
         switch chartModel.bottomAxisMaxMinStyel {
             
@@ -1537,18 +1534,13 @@ extension LineChartDrawer {
     }
     
     /// 绘制当前可视数据的 Y 最小值和最大值标签及辅助虚线。
-    func drawAxisDataMaxMinLable(layer:CALayer,ctx:CGContext,chartModel:ChartModel,data:[ChartPointModel]){
-        let vasivledata = data.filter({
-            ($0.x>=chartModel.minX)&&($0.x<=chartModel.maxX)&&$0.dataType == .data
-        })
-        guard !vasivledata.isEmpty else { return }
+    func drawAxisDataMaxMinLable(ctx: CGContext) {
+        guard let dataMinY = chartModel.lineModel.drawnMinY,
+              let dataMaxY = chartModel.lineModel.drawnMaxY else { return }
         let padding:UIEdgeInsets = .init(top: 0, left: 0, bottom: 0, right: 0)
         switch chartModel.rightAxisDataMaxMinStyel {
                 
             case .left(let color, let font, let offset):
-                let ys = vasivledata.map { $0.y }
-                let dataMinY = ys.min() ?? 0
-                let dataMaxY = ys.max() ?? 0
                 let formatMaxMin = chartView.delegate?.lineChartViewRightAxisDataMaxMinFormatStr?(
                     chartView: chartView,
                     min: dataMinY,
@@ -1600,9 +1592,6 @@ extension LineChartDrawer {
                 ctx.restoreGState()
                 break
             case .right(let color, let font, let offset):
-                let ys = vasivledata.map { $0.y }
-                let dataMinY = ys.min() ?? 0
-                let dataMaxY = ys.max() ?? 0
                 let formatMaxMin = chartView.delegate?.lineChartViewRightAxisDataMaxMinFormatStr?(
                     chartView: chartView,
                     min: dataMinY,
@@ -1658,20 +1647,8 @@ extension LineChartDrawer {
 
     
     /// 绘制当前可视数据平均值；标签保持在平均值对应的真实 Y，不参与最大最小值避让。
-    private func drawAxisDataAverageLabel(layer: CALayer, ctx: CGContext, chartModel: ChartModel, data: [ChartPointModel]) {
-        switch chartModel.rightAxisDataAvarageStyle {
-        case .left, .right: break
-        default: return
-        }
-
-        var sum: CGFloat = 0
-        var count = 0
-        for point in data where point.x >= chartModel.minX && point.x <= chartModel.maxX && point.dataType == .data {
-            sum += point.y
-            count += 1
-        }
-        guard count > 0 else { return }
-        let average = sum / CGFloat(count)
+    private func drawAxisDataAverageLabel(ctx: CGContext) {
+        guard let average = chartModel.lineModel.visibleAverageY else { return }
         let lineY = ptPointFromPoint(point: .init(x: 0, y: average)).y
         let padding = UIEdgeInsets.zero
 

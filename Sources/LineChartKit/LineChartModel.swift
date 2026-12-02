@@ -169,6 +169,12 @@ public class ChartLineModel{
     //数据空白区域
     public var emptyAreas = [horizontalEmptyAreaModel]()
 
+    /// 可视区原始数据的平均值。
+    var visibleAverageY: CGFloat?
+    /// 可视区绘制点的最小值和最大值。
+    var drawnMinY: Double?
+    var drawnMaxY: Double?
+
     public init() {}
 
 
