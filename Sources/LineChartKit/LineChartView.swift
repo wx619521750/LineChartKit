@@ -60,6 +60,7 @@ import UIKit
     private var isLabelPaning = false
     // 模拟 UIScrollView 横向减速效果
     private var horizontalMotionDisplayLink: CADisplayLink?
+    private var shouldSnapAfterTap = false
     private var decelerationVelocityX: CGFloat = 0
     private var lastDecelerationTimestamp: CFTimeInterval = 0
     private let decelerationStartVelocityThreshold: CGFloat = 120
@@ -101,6 +102,7 @@ import UIKit
 
     /// 用户开始直接触摸时停止正在运行的惯性或对齐动画。
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        shouldSnapAfterTap = chartModel.hasCenterCrossLine && horizontalMotionDisplayLink != nil
         stopHorizontalMotion()
         super.touchesBegan(touches, with: event)
     }
@@ -657,8 +659,13 @@ extension LineChartView {
     }
     ///处理点击事件
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
+        let interruptedMotion = shouldSnapAfterTap || horizontalMotionDisplayLink != nil
+        shouldSnapAfterTap = false
         stopHorizontalMotion()
-        guard !chartModel.hasCenterCrossLine else { return }
+        if chartModel.hasCenterCrossLine {
+            if interruptedMotion { startCenterSnap() }
+            return
+        }
         let location = gesture.location(in: self)
         guard !dismissTooltipIfNeeded(at: location) else { return }
         selectNearestItem(at: location)
@@ -753,20 +760,34 @@ extension LineChartView {
         var right = split
         while left >= first, points[left].dataType != .data { left -= 1 }
         while right < end, points[right].dataType != .data { right += 1 }
-        guard left >= first else { return right < end ? points[right] : nil }
-        guard right < end else { return points[left] }
-        return centerX - points[left].x <= points[right].x - centerX ? points[left] : points[right]
+        let point: ChartPointModel
+        switch (left >= first, right < end) {
+        case (true, true):
+            point = centerX - points[left].x <= points[right].x - centerX ? points[left] : points[right]
+        case (true, false):
+            point = points[left]
+        case (false, true):
+            point = points[right]
+        case (false, false):
+            return nil
+        }
+        if case .distance(let gapDistance) = chartModel.gapStyle,
+           abs(point.x - centerX) > gapDistance { return nil }
+        return point
     }
 
     /// 拖动、惯性或缩放结束后，按最终范围吸附到符合距离限制的最近数据点。
     private func startCenterSnap() {
+        guard chartModel.hasCenterCrossLine else { return }
         // 手势结束可能早于下一帧绘制，直接用最终范围查找原始数据。
-        guard let point = nearestCenterPoint(in: chartModel.lineModel.points) else { return }
+        guard let point = nearestCenterPoint(in: chartModel.lineModel.points) else {
+            setNeedsDisplay()
+            return
+        }
         let minX = chartModel.minX
         let maxX = chartModel.maxX
         let offset = point.x - (minX + (maxX - minX) * 0.5)
         guard offset != 0 else { return }
-        if case .distance(let gapDistance) = chartModel.gapStyle, abs(offset) > gapDistance { return }
         centerSnap = CenterSnap(startMinX: minX, startMaxX: maxX, offset: offset, startTime: CACurrentMediaTime())
         startHorizontalMotion()
     }
@@ -807,7 +828,8 @@ extension LineChartView {
         case .ended:
             endPan(gesture)
         case .cancelled, .failed:
-            cancelPan()
+            // 惯性由平移正常结束时启动，取消时只清理平移状态。
+            isLabelPaning = false
         default:
             break
         }
@@ -815,6 +837,7 @@ extension LineChartView {
 
     /// 开始拖动时判断本次手势操作 Tooltip 还是平移图表。
     private func beginPan(_ gesture: UIPanGestureRecognizer) {
+        shouldSnapAfterTap = false
         stopHorizontalMotion()
         guard !chartModel.hasCenterCrossLine,
               let item = markedPointToDraw, item.showsSelectionTooltip else {
@@ -841,12 +864,6 @@ extension LineChartView {
         isLabelPaning = false
         guard !wasPanningLabel else { return }
         startDeceleration(with: gesture.velocity(in: self).x)
-    }
-
-    /// 取消拖动状态并立即停止惯性滑动。
-    private func cancelPan() {
-        isLabelPaning = false
-        stopHorizontalMotion()
     }
 
     /// 安装用于缩放 X 轴范围的 Pinch 手势。
@@ -879,6 +896,7 @@ extension LineChartView {
 
     /// 记录缩放锚点和手势开始时的 X 轴范围。
     private func beginPinch(_ gesture: UIPinchGestureRecognizer) {
+        shouldSnapAfterTap = false
         stopHorizontalMotion()
         isPinchingChart = true
         pinchLocation = gesture.location(in: self)
