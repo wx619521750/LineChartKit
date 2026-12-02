@@ -1106,8 +1106,8 @@ public extension ChartModel{
         bottomGraduationStepType = .dateAdapt
         gapStyle = .distance(7200)
         XRangeType              = .limitedByData
-        xAxisCenterCrossLineStyle = .line(width: 1, color: .red)
         xAxisCenterCrossLineStyle = .none
+        xAxisCenterCrossLineStyle = .line(width: 1, color: .red)
 
     }
 

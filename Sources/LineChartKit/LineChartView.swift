@@ -179,12 +179,12 @@ extension LineChartView {
     /// 先更新可视区统计并通知 Y 轴代理，再由模型准备本帧的绘制点。
     private func dealModels() {
         let visibleData = chartModel.updateVisibleStatistics()
-        delegate?.lineChartViewYRangeChanged?(chartView: self, min: chartModel.minY, max: chartModel.maxY)
         chartModel.updateDrawingPoints(
             from: visibleData,
             isPinching: isPinchingChart,
             viewSize: bounds.size
         )
+        delegate?.lineChartViewYRangeChanged?(chartView: self, min: chartModel.minY, max: chartModel.maxY)
     }
 
 }
