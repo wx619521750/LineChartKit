@@ -12,6 +12,7 @@ class LineChartDrawer {
     var chartModel = ChartModel()
     /// 当前绘制目标图层。bounds 提供坐标换算、裁剪和标签布局的尺寸。
     var layer = CALayer()
+
     /// 创建绘制器的视图，用于访问格式化代理和计算全宽日期刻度。视图持有绘制器，绘制器使用 unowned 避免循环引用。
     private unowned let chartView: LineChartView
 
@@ -31,7 +32,7 @@ class LineChartDrawer {
         self.chartModel = chartModel
         self.layer = layer
         drawAxis(ctx: ctx)
-        drawLine(ctx: ctx)
+        let linePath = drawLine(ctx: ctx)
         if case .distance = chartModel.gapStyle, !chartModel.lineModel.emptyAreas.isEmpty {
             drawEmptyArea(ctx: ctx)
         }
@@ -40,7 +41,7 @@ class LineChartDrawer {
         drawAxisDataMaxMinLable(ctx: ctx)
         drawAxisDataAverageLabel(ctx: ctx)
         drawHVLine(ctx: ctx)
-        drawSelection(ctx: ctx)
+        drawSelection(on: linePath, ctx: ctx)
     }
 }
 
@@ -178,18 +179,14 @@ extension LineChartDrawer {
 
     /// 用同一套曲线几何绘制填充、阴影与描边，内容区和 Gap 参与裁剪。
     /// 色带为空时用默认线色。色带全为纯色时分带描边，否则以描边轮廓裁剪渐变。
-    func drawLine(ctx: CGContext) {
-        guard !chartModel.lineModel.pointsShouldDraw.isEmpty else { return }
+    /// 返回同一条描边路径，供中线圆点求交。
+    private func drawLine(ctx: CGContext) -> CGPath? {
+        guard !chartModel.lineModel.pointsShouldDraw.isEmpty else { return nil }
         ctx.saveGState()
         defer { ctx.restoreGState() }
         let lineWidth = getLineWidth()
 
-        let clipRect = CGRect(
-            x: chartModel.chartContentInsert.left,
-            y: chartModel.chartContentInsert.top-lineWidth*0.5,
-            width: layer.bounds.width - chartModel.chartContentInsert.left - chartModel.chartContentInsert.right,
-            height: layer.bounds.height - chartModel.chartContentInsert.top - chartModel.chartContentInsert.bottom+lineWidth
-        )
+        let clipRect = chartContentRect.insetBy(dx: 0, dy: -lineWidth / 2)
         ctx.clip(to: clipRect)
         
         if case .distance = chartModel.gapStyle, !chartModel.lineModel.emptyAreas.isEmpty {
@@ -242,7 +239,7 @@ extension LineChartDrawer {
             ctx.setStrokeColor(lineColor.cgColor)
             ctx.addPath(paths.linePath)
             ctx.strokePath()
-            return
+            return paths.linePath
         }
 
         let solidColors = colorRanges.allSatisfy { $0.topColor.cgColor == $0.bottomColor.cgColor }
@@ -283,6 +280,7 @@ extension LineChartDrawer {
                 ctx.drawLinearGradient(gradient, start: CGPoint(x: 0, y: topY), end: CGPoint(x: 0, y: bottomY), options: [])
             }
         }
+        return paths.linePath
     }
 
     /// 沿曲线路径单独描画阴影，避免后续渐变描边的裁剪遮掉阴影。lineWidth 以点为单位，方法结束时恢复图形状态。
@@ -438,6 +436,17 @@ extension LineChartDrawer {
                 areaPath: areaPath
             )
         }
+    }
+    
+    /// 扣除模型配置的内边距后得到的绘图区。
+    private var chartContentRect: CGRect {
+        let insets = chartModel.chartContentInsert
+        return CGRect(
+            x: insets.left,
+            y: insets.top,
+            width: layer.bounds.width - insets.left - insets.right,
+            height: layer.bounds.height - insets.top - insets.bottom
+        )
     }
 
     /// 同步向描边与填充路径追加一个线段。水平距离小于阈值时追加直线，否则使用指定控制点添加三次贝塞尔段。
@@ -708,24 +717,25 @@ extension LineChartDrawer {
     func drawEmptyArea(ctx: CGContext) {
         ctx.saveGState()
 
-        let clipRect = CGRect(
-            x: chartModel.chartContentInsert.left,
-            y: chartModel.chartContentInsert.top,
-            width: layer.bounds.width - chartModel.chartContentInsert.left - chartModel.chartContentInsert.right,
-            height: layer.bounds.height - chartModel.chartContentInsert.top - chartModel.chartContentInsert.bottom
-        )
-        
+        let clipRect = chartContentRect
+        let left = clipRect.origin.x
+        let right = left + clipRect.size.width
         ctx.clip(to: clipRect)
         for point in chartModel.lineModel.emptyAreas{
             var point1 = ptPointFromPoint(point: .init(x: point.left, y: 0))
-            if point1.x<chartModel.chartContentInsert.left{
-                point1.x = chartModel.chartContentInsert.left
+            if point1.x < left {
+                point1.x = left
             }
             var point2 = ptPointFromPoint(point: .init(x: point.right, y: 0))
-            if point2.x>layer.bounds.width-chartModel.chartContentInsert.right{
-                point2.x = layer.bounds.width-chartModel.chartContentInsert.right
+            if point2.x > right {
+                point2.x = right
             }
-            let gapRect:CGRect = .init(x: point1.x, y:chartModel.chartContentInsert.top, width: point2.x-point1.x, height: layer.bounds.height-chartModel.chartContentInsert.top-chartModel.chartContentInsert.bottom)
+            let gapRect = CGRect(
+                x: point1.x,
+                y: clipRect.origin.y,
+                width: point2.x - point1.x,
+                height: clipRect.size.height
+            )
             
             drawDiagonalLines(in: ctx, rect: gapRect, spacing: 10)
             UIGraphicsPushContext(ctx)
@@ -766,12 +776,7 @@ extension LineChartDrawer {
 
         ctx.saveGState()
         defer { ctx.restoreGState() }
-        let clipRect = CGRect(
-            x: chartModel.chartContentInsert.left,
-            y: chartModel.chartContentInsert.top,
-            width: layer.bounds.width - chartModel.chartContentInsert.left - chartModel.chartContentInsert.right,
-            height: layer.bounds.height - chartModel.chartContentInsert.top - chartModel.chartContentInsert.bottom
-        )
+        let clipRect = chartContentRect
         ctx.clip(to: clipRect)
         for verticalLine in chartModel.verticalLines {
             drawVerticalLine(verticalLine, ctx: ctx)
@@ -909,9 +914,13 @@ extension LineChartDrawer {
 
 extension LineChartDrawer {
 
-    /// 从绘制列表找第一个高亮点，在内容区内按点类型绘制。普通点可画圆点与详情，Gap 则只允许画详情。
-    /// showsSelectionTooltip 同时控制详情和辅助虚线，中线模式共用圆点样式。
-    private func drawSelection(ctx: CGContext) {
+    /// 中线模式在曲线路径交点画圆。普通模式从绘制列表取高亮点，按配置显示圆点和详情。
+    private func drawSelection(on linePath: CGPath?, ctx: CGContext) {
+        if chartModel.hasCenterCrossLine {
+            if let linePath { drawCenterIntersection(on: linePath, ctx: ctx) }
+            return
+        }
+
         guard let item = chartModel.lineModel.pointsShouldDraw.first(where: { $0.style != .normal }),
               case let .circle(radius, width, color) = item.style else { return }
         let point = ptPointFromPoint(point: CGPoint(x: item.x, y: item.y))
@@ -919,11 +928,12 @@ extension LineChartDrawer {
 
         if item.dataType == .data {
             drawSelectedDataIndicator(
-                item: item,
                 point: point,
+                dataY: item.y,
                 radius: radius,
                 width: width,
                 defaultColor: color,
+                showsGuide: item.showsSelectionTooltip,
                 ctx: ctx
             )
             if item.showsSelectionTooltip { drawDataTooltip(item: item, ctx: ctx) }
@@ -932,27 +942,53 @@ extension LineChartDrawer {
         }
     }
 
-    /// 判断屏幕点是否落在内容区的四条边界内，边界点也视为在内。
-    private func isInsideChartContent(_ point: CGPoint) -> Bool {
-        let right = layer.bounds.width - chartModel.chartContentInsert.right
-        let bottom = layer.bounds.height - chartModel.chartContentInsert.bottom
-        return point.x >= chartModel.chartContentInsert.left &&
-            point.x <= right &&
-            point.y >= chartModel.chartContentInsert.top &&
-            point.y <= bottom
+    /// 仅在曲线的可见部分与中线相交时绘制圆点。Gap 内不画圆点，也不画详情或引导线。
+    private func drawCenterIntersection(on linePath: CGPath, ctx: CGContext) {
+        let rect = chartContentRect
+        guard rect.size.width > 0, rect.size.height > 0,
+              case let .circle(radius, width, color) = ChartPointModel.Style.selection else { return }
+
+        let centerX = chartModel.dataX(atHorizontalFraction: 0.5)
+        if case .distance = chartModel.gapStyle,
+           chartModel.lineModel.emptyAreas.contains(where: { $0.left < centerX && centerX < $0.right }) {
+            return
+        }
+
+        guard let y = linePath.intersectionY(atX: rect.midX, within: rect.minY...rect.maxY) else { return }
+        let yFraction = (rect.maxY - y) / rect.height
+        let dataY = chartModel.minY + yFraction * (chartModel.maxY - chartModel.minY)
+        drawSelectedDataIndicator(
+            point: CGPoint(x: rect.midX, y: y),
+            dataY: dataY,
+            radius: radius,
+            width: width,
+            defaultColor: color,
+            showsGuide: false,
+            ctx: ctx
+        )
     }
 
-    /// 绘制普通选中点的圆形标记，并在允许详情时补画辅助虚线。命中色带时用色带上端颜色搭配白色边框。
+    /// 判断屏幕点是否落在内容区的四条边界内，边界点也视为在内。
+    private func isInsideChartContent(_ point: CGPoint) -> Bool {
+        let rect = chartContentRect
+        return point.x >= rect.origin.x &&
+            point.x <= rect.origin.x + rect.size.width &&
+            point.y >= rect.origin.y &&
+            point.y <= rect.origin.y + rect.size.height
+    }
+
+    /// 绘制圆形标记并按需补画辅助虚线。命中色带时用色带上端颜色搭配白色边框。
     private func drawSelectedDataIndicator(
-        item: ChartPointModel,
         point: CGPoint,
+        dataY: Double,
         radius: CGFloat,
         width: CGFloat,
         defaultColor: UIColor,
+        showsGuide: Bool,
         ctx: CGContext
     ) {
         let rangeColor = chartModel.verticalColorRnages
-            .first(where: { $0.top > item.y && $0.bottom <= item.y })?
+            .first(where: { $0.top > dataY && $0.bottom <= dataY })?
             .topColor
         let strokeColor = rangeColor == nil ? defaultColor : .white
         let fillColor = rangeColor ?? .white
@@ -968,7 +1004,7 @@ extension LineChartDrawer {
             fillColor: fillColor,
             ctx: ctx
         )
-        if item.showsSelectionTooltip {
+        if showsGuide {
             drawSelectionGuideLine(atX: point.x, color: guideColor, ctx: ctx)
         }
     }
@@ -2106,6 +2142,89 @@ extension TimeIntervalStep {
              .months(let v):
             return v
         }
+    }
+}
+
+private extension CGPath {
+    /// 在描边路径中查找指定 X 上第一个落入绘图区的交点。各子路径独立，避免把 Gap 两侧连接起来。
+    func intersectionY(atX x: CGFloat, within visibleY: ClosedRange<CGFloat>) -> CGFloat? {
+        var previous: CGPoint?
+        var intersection: CGFloat?
+        let tolerance: CGFloat = 0.0001
+
+        applyWithBlock { pointer in
+            guard intersection == nil else { return }
+            let element = pointer.pointee
+            if element.type == .moveToPoint {
+                previous = element.points[0]
+                return
+            }
+            guard element.type == .addLineToPoint || element.type == .addCurveToPoint else { return }
+
+            let isCubic = element.type == .addCurveToPoint
+            let end = element.points[isCubic ? 2 : 0]
+            defer { previous = end }
+            guard let start = previous,
+                  x >= min(start.x, end.x) - tolerance,
+                  x <= max(start.x, end.x) + tolerance else { return }
+
+            let y: CGFloat
+            if start.x == end.x {
+                if visibleY.contains(start.y) {
+                    intersection = start.y
+                    return
+                }
+                y = min(max(start.y, visibleY.lowerBound), visibleY.upperBound)
+                // 同 X 的线段可能沿中线经过整个绘图区，端点也可能都在可视区外。
+                if isCubic {
+                    let segment = CGMutablePath()
+                    segment.move(to: start)
+                    segment.addCurve(to: end, control1: element.points[0], control2: element.points[1])
+                    let bounds = segment.boundingBoxOfPath
+                    guard bounds.minY <= y, y <= bounds.maxY else { return }
+                } else {
+                    guard min(start.y, end.y) <= y, y <= max(start.y, end.y) else { return }
+                }
+            } else if abs(x - start.x) <= tolerance {
+                y = start.y
+            } else if abs(x - end.x) <= tolerance {
+                y = end.y
+            } else if isCubic {
+                y = cubicIntersectionY(atX: x, from: start, to: end, control1: element.points[0], control2: element.points[1])
+            } else {
+                let fraction = (x - start.x) / (end.x - start.x)
+                y = start.y + fraction * (end.y - start.y)
+            }
+            if visibleY.contains(y) { intersection = y }
+        }
+        return intersection
+    }
+
+    /// 绘制器将三次曲线控制点的 X 限制在段端点之间，可用二分求横坐标对应的曲线参数。
+    private func cubicIntersectionY(
+        atX x: CGFloat, from start: CGPoint, to end: CGPoint, control1: CGPoint, control2: CGPoint
+    ) -> CGFloat {
+        func coordinate(_ start: CGFloat, _ first: CGFloat, _ second: CGFloat, _ end: CGFloat, at t: CGFloat) -> CGFloat {
+            let u = 1 - t
+            return u * u * u * start + 3 * u * u * t * first + 3 * u * t * t * second + t * t * t * end
+        }
+
+        var lower: CGFloat = 0
+        var upper: CGFloat = 1
+        let increasesX = start.x < end.x
+        for _ in 0..<32 {
+            let mid = (lower + upper) * 0.5
+            let currentX = coordinate(start.x, control1.x, control2.x, end.x, at: mid)
+            if currentX == x {
+                return coordinate(start.y, control1.y, control2.y, end.y, at: mid)
+            }
+            if (currentX < x) == increasesX {
+                lower = mid
+            } else {
+                upper = mid
+            }
+        }
+        return coordinate(start.y, control1.y, control2.y, end.y, at: (lower + upper) * 0.5)
     }
 }
 

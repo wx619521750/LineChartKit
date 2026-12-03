@@ -20,7 +20,8 @@ import UIKit
     /// 底部水平轴线的线型、颜色与线宽。默认 .none，不绘制。
     public var bottomAxisLineStyle:LineStyle = .none
     /// 绘图区中央的垂直参考线，默认不绘制。
-    /// 设为实线或虚线后，移动时高亮最靠近中线的数据点，交互结束后尝试对齐。高亮只画圆点，底部三角形与中线同色。
+    /// 设为实线或虚线后，在中线与曲线的交点画圆点，交互结束后尝试对齐最近的真实点。
+    /// Gap 内不画圆点。中线模式不显示详情，底部三角形与中线同色。
     public var xAxisCenterCrossLineStyle: LineStyle = .none
 
     /// 中线是否开启，由 xAxisCenterCrossLineStyle 即时推导，供选点、吸附和 X 轴边界逻辑共用。
@@ -193,7 +194,7 @@ extension ChartModel {
     }
 
     /// 从窗口内原始点中找出距中线最近的点，补回可能被采样省略的对象。
-    /// 以独立副本显示中线圆点，并清除绘制列表中的其他高亮，保留原始点上的点击状态。
+    /// 在绘制副本上保留中线候选点的标记，原始点上的点击状态继续保留。
     private func markCenterSelectionForDrawing(
         in source: [ChartPointModel],
         within indices: Range<Int>,
@@ -206,7 +207,7 @@ extension ChartModel {
         let selection = selectedPoint?.copyForDrawing(style: .selection, showsSelectionTooltip: false)
         insertIfMissing(selectedPoint, into: &lineModel.pointsShouldDraw)
 
-        // 中线模式只在绘制列表保留中线圆点。找不到合格的点时清除绘制列表里的高亮。
+        // 中线模式下，绘制列表只保留当前候选点的标记。
         for index in lineModel.pointsShouldDraw.indices {
             let point = lineModel.pointsShouldDraw[index]
             if let selection, point === selectedPoint {
@@ -1084,7 +1085,7 @@ public extension ChartModel{
 
         chartContentInsert = .init(top: 8, left: 40, bottom: 40, right: 40)
         yRangeType = .selfAdaptVisibleWithMinMax(min: minThreshold, max: maxThreshold)
-        lineModel.datalineStyle = .bezier(width: 3, color: .black)
+        lineModel.datalineStyle = .monotoneCubic(width: 3, color: .black)
         enableDeceleration = true
         topAxisLineStyle    = .none
         rightAxisLineStyle  = .none
