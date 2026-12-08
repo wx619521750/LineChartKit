@@ -97,7 +97,7 @@ public extension ChartModel{
         XRangeType              = .limitedByData
         xAxisCenterCrossLineStyle = .none
         xAxisCenterCrossLineStyle = .line(width: 1, color: .red)
-
+        doubleTapBehavior = .zoomIn
     }
 
     /// 就地应用温度预设。使用带边距的可视 Y 范围、蓝色曲线色带和自适应日期刻度。

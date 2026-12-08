@@ -117,7 +117,10 @@ import UIKit
     public var verticalAxisFullFrame = false
     /// 是否允许横向拖动松手后按速度继续减速滑行。默认关闭。
     public var enableDeceleration = false
-
+    /// 双击对 X 轴窗口的操作。默认保留单击行为，关闭双击操作。
+    public var doubleTapBehavior:DoubleTapBehavior = .none
+    /// 中线吸附、双击缩放和日期模式切换共用的动画时长，单位为秒。设为 0 时立即更新。
+    public var xRangeAnimationDuration: TimeInterval = 0.3
     /// 创建空曲线及默认坐标轴和交互配置的模型。
     public override init() {
         super.init()
@@ -430,13 +433,17 @@ extension ChartModel {
 
     /// 应用 X 轴边界策略后更新窗口。返回值表示模型中的范围是否实际变化。
     func updateVisibleXRange(min: Double, max: Double) -> Bool {
-        let proposed = (min: CGFloat(min), max: CGFloat(max))
-        let range = xRangeBounds().map { constrainedXRange(proposed, within: $0) } ?? proposed
-        return applyVisibleXRange(range)
+        applyVisibleXRange(boundedXRange((min: CGFloat(min), max: CGFloat(max))))
+    }
+
+    /// 计算应用边界后的窗口，供直接设定范围和双击缩放共用。
+    private func boundedXRange(_ range: (min: CGFloat, max: CGFloat)) -> (min: CGFloat, max: CGFloat) {
+        guard let bounds = xRangeBounds() else { return range }
+        return constrainedXRange(range, within: bounds)
     }
 
     /// 写入已确定的窗口范围，返回是否发生变化。
-    private func applyVisibleXRange(_ range: (min: CGFloat, max: CGFloat)) -> Bool {
+    func applyVisibleXRange(_ range: (min: CGFloat, max: CGFloat)) -> Bool {
         guard range.min != minX || range.max != maxX else { return false }
         minX = range.min
         maxX = range.max
@@ -491,6 +498,45 @@ extension ChartModel {
         return (lower, lower + minimumWidth)
     }
 
+    /// 计算双击后的 X 窗口和日期模式，供视图插值。
+    func doubleTapTarget(atHorizontalFraction fraction: CGFloat) -> (range: (min: CGFloat, max: CGFloat), mode: DateMode)? {
+        switch doubleTapBehavior {
+        case .none:
+            return nil
+        case .dateMode:
+            guard let nextMode = nextDoubleTapDateMode else { return nil }
+            let range = dateModeXRange(nextMode, isInitialLoad: false)
+            return (hasCenterCrossLine ? boundedXRange(range) : range, nextMode)
+        case .zoomIn, .zoomOut:
+            let zoomingIn = doubleTapBehavior == .zoomIn
+            let width = maxX - minX
+            guard width.isFinite, width > 0, fraction.isFinite else { return nil }
+            let anchor = dataX(atHorizontalFraction: min(max(fraction, 0), 1))
+            let proposed = zoomedXRange(
+                from: (min: minX, max: maxX),
+                anchorX: anchor,
+                scale: zoomingIn ? 0.5 : 2
+            )
+            let range = boundedXRange(proposed)
+            let newWidth = range.max - range.min
+            guard newWidth.isFinite, newWidth > 0,
+                  zoomingIn ? newWidth < width : newWidth > width else { return nil }
+            return (range, dateMode(forWidth: newWidth))
+        }
+    }
+
+    /// 双击依次进入更小的日期档位，到达小时后停止。
+    private var nextDoubleTapDateMode: DateMode? {
+        switch dateMode {
+        case .none: return .year
+        case .year: return .month
+        case .month: return .week
+        case .week: return .day
+        case .day: return .hour
+        case .hour: return nil
+        }
+    }
+
     /// 中线模式限制窗口中心并保留请求跨度，普通模式分别限制左右端点。
     private func constrainedXRange(
         _ range: (min: CGFloat, max: CGFloat),
@@ -514,15 +560,20 @@ extension ChartModel {
         hasCenterCrossLine ? max(0, width * 0.5) : 0
     }
 
-    /// 中线模式初始化时以最新数据点为中心，手动切换时以当前中线为中心。
-    /// 普通模式和无数据的初始化以 maxX 为右端。.none 保留窗口跨度。
+    /// 立即应用日期模式和窗口，用于初始化。
     func applyDateMode(_ mode: DateMode, isInitialLoad: Bool) {
+        let range = dateModeXRange(mode, isInitialLoad: isInitialLoad)
         dateMode = mode
-        if mode == .none, !isInitialLoad { return }
+        _ = applyVisibleXRange(range)
+    }
+
+    /// 中线模式初始化以最新数据点为中心，切换时保持当前中线位置。普通模式固定右端。
+    func dateModeXRange(_ mode: DateMode, isInitialLoad: Bool) -> (min: CGFloat, max: CGFloat) {
+        if mode == .none, !isInitialLoad { return (minX, maxX) }
 
         let currentWidth = maxX - minX
         let width: CGFloat
-        switch dateMode {
+        switch mode {
         case .hour:
             width = 3600
         case .day:
@@ -547,31 +598,35 @@ extension ChartModel {
         }
 
         guard let centerX else {
-            if mode != .none { minX = maxX - width }
-            return
+            return (mode == .none ? minX : maxX - width, maxX)
         }
         let halfWidth = centerRangePadding(forWidth: width)
-        minX = centerX - halfWidth
-        maxX = centerX + halfWidth
+        return (centerX - halfWidth, centerX + halfWidth)
     }
 
     /// 按实际 X 跨度推断日期模式，只有模式实际变化才返回 true。
     /// 跨度超过年模式阈值时保留现有模式。
     func updateDateModeForVisibleRange() -> Bool {
-        let previousMode = dateMode
-        let range = maxX - minX
+        let mode = dateMode(forWidth: maxX - minX)
+        guard mode != dateMode else { return false }
+        dateMode = mode
+        return true
+    }
+
+    /// 按窗口跨度选择日期档位，超出年档时沿用当前档位。
+    private func dateMode(forWidth range: CGFloat) -> DateMode {
         if range <= 3600 {
-            dateMode = .hour
+            return .hour
         } else if range <= 3600 * 24 {
-            dateMode = .day
+            return .day
         } else if range <= 3600 * 24 * 7 {
-            dateMode = .week
+            return .week
         } else if range <= 3600 * 24 * 30 {
-            dateMode = .month
+            return .month
         } else if range <= 3600 * 24 * 30 * 12 {
-            dateMode = .year
+            return .year
         }
-        return dateMode != previousMode
+        return dateMode
     }
 
     /// 返回有界策略的原始边界。无限制或数据边界不可用时返回 nil。
@@ -1039,6 +1094,18 @@ public enum AxisLabelStyle{
     case fromLeft
     /// 标签贴右，遇到当前区间起点时向右避让。
     case fromRight
+}
+
+/// 折线图双击时如何调整 X 轴窗口。
+@objc public enum DoubleTapBehavior:Int{
+    /// 不响应双击。
+    case none
+    /// 依次切换年、月、周、日、小时，到达小时后停止。
+    case dateMode
+    /// 以双击位置为锚，将 X 轴跨度缩至一半。
+    case zoomIn
+    /// 以双击位置为锚，将 X 轴跨度扩大至两倍。
+    case zoomOut
 }
 
 public enum AxisStepType{

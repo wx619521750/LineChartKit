@@ -62,8 +62,10 @@ import UIKit
     private var pinchStart = (location: CGPoint.zero, minX: CGFloat.zero, maxX: CGFloat.zero)
     /// 当前拖动是否从详情框中开始。为 true 时更新选点，否则平移窗口。
     private var isLabelPaning = false
-    /// 惯性滑动和中线吸附共享的逐帧回调，同一时间只推进一种水平运动。
-    private var horizontalMotionDisplayLink: CADisplayLink?
+    /// 中线吸附、双击和日期模式切换共用的过渡回调。
+    private var rangeTransitionDisplayLink: CADisplayLink?
+    /// 惯性滑动独立的逐帧回调。
+    private var decelerationDisplayLink: CADisplayLink?
     /// 记录本次触摸是否打断水平运动。最终识别为轻点时会重新吸附，拖动或缩放开始时清除。
     private var shouldSnapAfterTap = false
     /// 当前惯性速度，单位为屏幕点每秒。每帧按减速率更新。
@@ -74,21 +76,20 @@ import UIKit
     private let decelerationStartVelocityThreshold: CGFloat = 120
     /// 停止惯性的速度阈值，单位为点每秒。速度绝对值低于此值或平移触边时停止。
     private let decelerationStopVelocityThreshold: CGFloat = 5
-    /// 当前中线吸附的参数。逐帧回调运行时，此项为 nil 表示正在推进惯性。
-    private var centerSnap: CenterSnap?
+    /// 当前 X 轴过渡的起止窗口及计时参数。
+    private var rangeTransition: XRangeTransition?
 
-    /// 中线对齐动画的起始窗口、位移和时间。
-    private struct CenterSnap {
-        /// 中线吸附开始时的窗口左侧 X 值。
-        let startMinX: CGFloat
-        /// 中线吸附开始时的窗口右侧 X 值。
-        let startMaxX: CGFloat
-        /// 目标点 X 减去中线 X 的有符号差值，两个窗口边界共用该偏移。
-        let offset: CGFloat
-        /// 动画开始时的单调时钟时间，与 CADisplayLink 的时间戳同源。
+    private struct XRangeTransition {
+        let start: (min: CGFloat, max: CGFloat)
+        let target: (min: CGFloat, max: CGFloat)
         let startTime: CFTimeInterval
-        /// 中线吸附动画的时长，单位为秒。
-        static let duration: CFTimeInterval = 0.3
+        let duration: CFTimeInterval
+        let isUserInteraction: Bool
+        let isCenterSnap: Bool
+    }
+
+    private var hasHorizontalMotion: Bool {
+        rangeTransitionDisplayLink != nil || decelerationDisplayLink != nil
     }
     /// 是否处于捏合中，作为采样缓存的输入。
     private var isPinchingChart = false
@@ -109,7 +110,7 @@ import UIKit
 
     /// 触摸开始时停止惯性或吸附，并记录中线模式是否需在轻点确认后重新吸附。
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        shouldSnapAfterTap = chartModel.hasCenterCrossLine && horizontalMotionDisplayLink != nil
+        shouldSnapAfterTap = chartModel.hasCenterCrossLine && hasHorizontalMotion
         stopHorizontalMotion()
         super.touchesBegan(touches, with: event)
     }
@@ -134,12 +135,26 @@ import UIKit
 
     /// 本视图的拖动识别器在横向速度绝对值大于纵向时才开始识别，其他识别器直接放行。
     public override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if let tap = gestureRecognizer as? UITapGestureRecognizer, tap.view === self, tap.numberOfTapsRequired == 2 {
+            return chartModel.doubleTapBehavior != .none && hasValidPlotSize
+        }
         guard let pan = gestureRecognizer as? UIPanGestureRecognizer,pan.view == self else {
             return true
         }
         let velocity = pan.velocity(in: self)
         // 横向滑动才触发
         return abs(velocity.x) > abs(velocity.y)
+    }
+
+    /// 仅启用双击时让单击等候双击识别，普通单击可继续立即响应。
+    public func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        guard chartModel.doubleTapBehavior != .none,
+              let tap = gestureRecognizer as? UITapGestureRecognizer, tap.view === self,
+              let otherTap = otherGestureRecognizer as? UITapGestureRecognizer, otherTap.view === self else { return false }
+        return tap.numberOfTapsRequired == 1 && otherTap.numberOfTapsRequired == 2
     }
 
     /// 按日历步长生成底部轴刻度，开启全宽轴线时可向两侧内边距延伸。
@@ -170,10 +185,12 @@ extension LineChartView {
 
     /// 排序原始点并清除缓存，再按日期模式初始化窗口并请求重绘。
     private func dealData() {
-        if centerSnap != nil { stopHorizontalMotion() }
+        if rangeTransition != nil { stopHorizontalMotion() }
         chartModel.initializeXRangeAndSortPoints()
         chartModel.invalidateSamplingCache()
-        changeDateMode(mode: chartModel.dateMode, isInitialLoad: true)
+        chartModel.applyDateMode(chartModel.dateMode, isInitialLoad: true)
+        setNeedsDisplay()
+        notifyXRangeChanged(isUserInteraction: false)
         delegate?.lineChartViewDateModeChanged?(chartView: self, mode: chartModel.dateMode)
     }
 
@@ -194,13 +211,13 @@ extension LineChartView {
 
 extension LineChartView {
 
-    /// 从外部设置窗口，停止进行中的中线吸附。
+    /// 从外部设置窗口，停止进行中的 X 轴过渡。
     /// - Parameters:
     ///   - min: 请求的左侧 X 值，时间图中为 Unix 秒。
     ///   - max: 请求的右侧 X 值，时间图中为 Unix 秒。
     /// 应用边界策略后，如范围变化则通知普通范围代理。
     public func changeXRange(min:Double,max:Double){
-        if centerSnap != nil { stopHorizontalMotion() }
+        if rangeTransition != nil { stopHorizontalMotion() }
         updateXRange(min: min, max: max, isUserInteraction: false)
     }
 
@@ -236,16 +253,15 @@ extension LineChartView {
     }
     /// 切换日期模式。中线模式保持当前中线的 X 值，普通模式保持右端 X 值。
     public func changeDateMode(mode: DateMode) {
-        changeDateMode(mode: mode, isInitialLoad: false)
+        changeDateMode(mode: mode, isUserInteraction: false)
     }
 
-    private func changeDateMode(mode: DateMode, isInitialLoad: Bool) {
-        if centerSnap != nil { stopHorizontalMotion() }
-        chartModel.applyDateMode(mode, isInitialLoad: isInitialLoad)
-        setNeedsDisplay()
-        notifyXRangeChanged(isUserInteraction: false)
+    /// 从日期选择控件调用时，可将过渡中的 X 范围同时发送给交互代理。
+    public func changeDateMode(mode: DateMode, isUserInteraction: Bool) {
+        let target = chartModel.dateModeXRange(mode, isInitialLoad: false)
+        chartModel.dateMode = mode
+        startRangeTransition(to: target, isUserInteraction: isUserInteraction)
     }
-
 
     /// 按实际 X 跨度推断日期模式，结果变化时回调。跨度超过年模式阈值时保留现有模式。
     private func autoChangeDateMode() {
@@ -258,14 +274,35 @@ extension LineChartView {
 
 extension LineChartView {
 
-    /// 安装点击识别器，用于选点、关闭详情或恢复被轻点打断的中线吸附。
+    /// 安装单击和双击识别器，分别处理选点和窗口缩放。
     private func addTapGesture(){
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+        tap.delegate = self
         addGestureRecognizer(tap)
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        doubleTap.delegate = self
+        addGestureRecognizer(doubleTap)
+    }
+
+    /// 把双击位置交给模型，按结果刷新并通知 X 范围和日期模式代理。
+    @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
+        guard chartModel.doubleTapBehavior != .none, hasValidPlotSize else { return }
+        shouldSnapAfterTap = false
+        stopHorizontalMotion()
+
+        let position = horizontalPositionInPlot(at: gesture.location(in: self).x)
+        guard let target = chartModel.doubleTapTarget(atHorizontalFraction: position.offset / position.width) else { return }
+        let previousMode = chartModel.dateMode
+        chartModel.dateMode = target.mode
+        startRangeTransition(to: target.range, isUserInteraction: true)
+        if previousMode != target.mode {
+            delegate?.lineChartViewDateModeChanged?(chartView: self, mode: chartModel.dateMode)
+        }
     }
     /// 普通模式下优先关闭被命中的详情，否则选择最近绘制点。中线模式下只有点击打断水平运动后才重新吸附。
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
-        let interruptedMotion = shouldSnapAfterTap || horizontalMotionDisplayLink != nil
+        let interruptedMotion = shouldSnapAfterTap || hasHorizontalMotion
         shouldSnapAfterTap = false
         stopHorizontalMotion()
         if chartModel.hasCenterCrossLine {
@@ -326,25 +363,68 @@ extension LineChartView {
             return
         }
         guard offset != 0 else { return }
-        centerSnap = CenterSnap(
-            startMinX: chartModel.minX,
-            startMaxX: chartModel.maxX,
-            offset: offset,
-            startTime: CACurrentMediaTime()
+        startRangeTransition(
+            to: (min: chartModel.minX + offset, max: chartModel.maxX + offset),
+            isUserInteraction: true,
+            isCenterSnap: true
         )
-        startHorizontalMotion()
     }
 
-    /// 按时间戳推进 0.3 秒三次缓出动画，并以相同位移更新两端。动画完成或关闭中线后清理逐帧回调。
-    private func updateCenterSnap(_ snap: CenterSnap, at timestamp: CFTimeInterval) {
-        guard chartModel.hasCenterCrossLine else {
+    /// 以模型配置的时长推进固定窗口过渡。视图未显示或时长为 0 时立即应用。
+    private func startRangeTransition(
+        to target: (min: CGFloat, max: CGFloat), isUserInteraction: Bool, isCenterSnap: Bool = false
+    ) {
+        let start = (min: chartModel.minX, max: chartModel.maxX)
+        let duration = chartModel.xRangeAnimationDuration
+        if start == target {
+            stopHorizontalMotion()
+            setNeedsDisplay()
+            notifyXRangeChanged(isUserInteraction: false)
+            return
+        }
+        guard window != nil, duration.isFinite, duration > 0 else {
+            stopHorizontalMotion()
+            applyTransitionRange(target, isUserInteraction: isUserInteraction, isCenterSnap: isCenterSnap)
+            return
+        }
+        if decelerationDisplayLink != nil { stopHorizontalMotion() }
+        rangeTransition = XRangeTransition(
+            start: start, target: target, startTime: CACurrentMediaTime(), duration: duration,
+            isUserInteraction: isUserInteraction, isCenterSnap: isCenterSnap
+        )
+        guard rangeTransitionDisplayLink == nil else { return }
+        let displayLink = CADisplayLink(target: self, selector: #selector(handleRangeTransitionTick(_:)))
+        rangeTransitionDisplayLink = displayLink
+        displayLink.add(to: .main, forMode: .common)
+    }
+
+    /// 固定过渡使用三次缓出，最后一帧精确写入目标窗口。
+    @objc private func handleRangeTransitionTick(_ displayLink: CADisplayLink) {
+        guard displayLink === rangeTransitionDisplayLink, let transition = rangeTransition else { return }
+        guard !transition.isCenterSnap || chartModel.hasCenterCrossLine else {
             stopHorizontalMotion()
             return
         }
-        let progress = min(max((timestamp - snap.startTime) / CenterSnap.duration, 0), 1)
-        let distance = snap.offset * (1 - pow(1 - progress, 3))
+        let progress = min(max((displayLink.targetTimestamp - transition.startTime) / transition.duration, 0), 1)
+        let eased = CGFloat(1 - pow(1 - progress, 3))
+        let range = progress == 1 ? transition.target : (
+            min: transition.start.min + (transition.target.min - transition.start.min) * eased,
+            max: transition.start.max + (transition.target.max - transition.start.max) * eased
+        )
         if progress == 1 { stopHorizontalMotion() }
-        changeXRangeByUserInteraction(min: snap.startMinX + distance, max: snap.startMaxX + distance)
+        applyTransitionRange(range, isUserInteraction: transition.isUserInteraction, isCenterSnap: transition.isCenterSnap)
+    }
+
+    /// 吸附沿用手势的边界处理和日期推断。其他过渡直接采用模型算出的目标轨迹。
+    private func applyTransitionRange(
+        _ range: (min: CGFloat, max: CGFloat), isUserInteraction: Bool, isCenterSnap: Bool
+    ) {
+        if isCenterSnap {
+            changeXRangeByUserInteraction(min: range.min, max: range.max)
+        } else if chartModel.applyVisibleXRange(range) {
+            setNeedsDisplay()
+            notifyXRangeChanged(isUserInteraction: isUserInteraction)
+        }
     }
 }
 
@@ -497,31 +577,24 @@ extension LineChartView {
             return
         }
         decelerationVelocityX = velocityX
-        startHorizontalMotion()
-    }
-
-    /// 在主运行循环的 common 模式安装共用的 CADisplayLink。
-    private func startHorizontalMotion() {
-        let displayLink = CADisplayLink(target: self, selector: #selector(handleHorizontalMotionTick(_:)))
+        let displayLink = CADisplayLink(target: self, selector: #selector(handleDecelerationTick(_:)))
+        decelerationDisplayLink = displayLink
         displayLink.add(to: .main, forMode: .common)
-        horizontalMotionDisplayLink = displayLink
     }
 
     /// 使逐帧回调失效，清除惯性速度、计时和中线吸附状态。
     private func stopHorizontalMotion() {
-        horizontalMotionDisplayLink?.invalidate()
-        horizontalMotionDisplayLink = nil
+        rangeTransitionDisplayLink?.invalidate()
+        rangeTransitionDisplayLink = nil
+        decelerationDisplayLink?.invalidate()
+        decelerationDisplayLink = nil
         decelerationVelocityX = 0
         lastDecelerationTimestamp = 0
-        centerSnap = nil
+        rangeTransition = nil
     }
 
-    /// 逐帧推进当前中线吸附，或按 UIScrollView 的减速率更新惯性。碰到边界或不足停止速度时转入吸附。
-    @objc private func handleHorizontalMotionTick(_ displayLink: CADisplayLink) {
-        if let centerSnap {
-            updateCenterSnap(centerSnap, at: displayLink.targetTimestamp)
-            return
-        }
+    /// 按 UIScrollView 的减速率更新惯性。碰到边界或不足停止速度时转入吸附。
+    @objc private func handleDecelerationTick(_ displayLink: CADisplayLink) {
         if lastDecelerationTimestamp == 0 {
             lastDecelerationTimestamp = displayLink.timestamp
             return
@@ -532,7 +605,7 @@ extension LineChartView {
 
         let didMove = shiftVisibleRange(by: dataOffsetFromViewTranslation(decelerationVelocityX * CGFloat(deltaTime)))
         // 范围变化的代理回调可能已打断本次惯性。
-        guard displayLink === horizontalMotionDisplayLink else { return }
+        guard displayLink === decelerationDisplayLink else { return }
 
         let rate = CGFloat(pow(Double(UIScrollView.DecelerationRate.normal.rawValue), deltaTime * 1000))
         decelerationVelocityX *= rate
