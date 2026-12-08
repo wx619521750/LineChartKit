@@ -89,13 +89,19 @@ import UIKit
     /// 当前 X 轴过渡的起止窗口及计时参数。
     private var rangeTransition: XRangeTransition?
 
+    private enum XRangeTransitionKind {
+        case dateMode
+        case doubleTap
+        case centerSnap
+    }
+
     private struct XRangeTransition {
         let start: (min: CGFloat, max: CGFloat)
         let target: (min: CGFloat, max: CGFloat)
         let startTime: CFTimeInterval
         let duration: CFTimeInterval
         let isUserInteraction: Bool
-        let isCenterSnap: Bool
+        let kind: XRangeTransitionKind
     }
 
     private var hasHorizontalMotion: Bool {
@@ -312,7 +318,7 @@ extension LineChartView {
         let position = horizontalPositionInPlot(at: gesture.location(in: self).x)
         guard let target = chartModel.doubleTapTarget(atHorizontalFraction: position.offset / position.width) else { return }
         chartModel.dateMode = target.mode
-        startRangeTransition(to: target.range, isUserInteraction: true)
+        startRangeTransition(to: target.range, isUserInteraction: true, kind: .doubleTap)
     }
     /// 普通模式下优先关闭被命中的详情，否则选择最近绘制点。中线模式下只有点击打断水平运动后才重新吸附。
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
@@ -380,30 +386,36 @@ extension LineChartView {
         startRangeTransition(
             to: (min: chartModel.minX + offset, max: chartModel.maxX + offset),
             isUserInteraction: true,
-            isCenterSnap: true
+            kind: .centerSnap
         )
     }
 
     /// 以模型配置的时长推进固定窗口过渡。视图未显示或时长为 0 时立即应用。
     private func startRangeTransition(
-        to target: (min: CGFloat, max: CGFloat), isUserInteraction: Bool, isCenterSnap: Bool = false
+        to target: (min: CGFloat, max: CGFloat), isUserInteraction: Bool, kind: XRangeTransitionKind = .dateMode
     ) {
         let start = (min: chartModel.minX, max: chartModel.maxX)
         let duration = chartModel.xRangeAnimationDuration
         if start == target {
             stopHorizontalMotion()
             setNeedsDisplay()
+            if kind == .doubleTap { startCenterSnap() }
             return
         }
         guard window != nil, duration.isFinite, duration > 0 else {
             stopHorizontalMotion()
-            applyTransitionRange(target, isUserInteraction: isUserInteraction, isCenterSnap: isCenterSnap)
+            let model = chartModel
+            applyTransitionRange(target, isUserInteraction: isUserInteraction, kind: kind)
+            if kind == .doubleTap, chartModel === model, !hasHorizontalMotion,
+               chartModel.minX == target.min, chartModel.maxX == target.max {
+                startCenterSnap()
+            }
             return
         }
         if decelerationDisplayLink != nil { stopHorizontalMotion() }
         rangeTransition = XRangeTransition(
             start: start, target: target, startTime: CACurrentMediaTime(), duration: duration,
-            isUserInteraction: isUserInteraction, isCenterSnap: isCenterSnap
+            isUserInteraction: isUserInteraction, kind: kind
         )
         guard rangeTransitionDisplayLink == nil else { return }
         let displayLink = CADisplayLink(target: self, selector: #selector(handleRangeTransitionTick(_:)))
@@ -414,7 +426,7 @@ extension LineChartView {
     /// 固定过渡使用三次缓出，最后一帧精确写入目标窗口。
     @objc private func handleRangeTransitionTick(_ displayLink: CADisplayLink) {
         guard displayLink === rangeTransitionDisplayLink, let transition = rangeTransition else { return }
-        guard !transition.isCenterSnap || chartModel.hasCenterCrossLine else {
+        guard transition.kind != .centerSnap || chartModel.hasCenterCrossLine else {
             stopHorizontalMotion()
             return
         }
@@ -424,15 +436,19 @@ extension LineChartView {
             min: transition.start.min + (transition.target.min - transition.start.min) * eased,
             max: transition.start.max + (transition.target.max - transition.start.max) * eased
         )
-        if progress == 1 { stopHorizontalMotion() }
-        applyTransitionRange(range, isUserInteraction: transition.isUserInteraction, isCenterSnap: transition.isCenterSnap)
+        applyTransitionRange(range, isUserInteraction: transition.isUserInteraction, kind: transition.kind)
+        // 回调可能已取消当前过渡，或复用同一个 display link 开始了新的过渡。
+        guard progress == 1, displayLink === rangeTransitionDisplayLink,
+              rangeTransition?.startTime == transition.startTime else { return }
+        stopHorizontalMotion()
+        if transition.kind == .doubleTap { startCenterSnap() }
     }
 
     /// 吸附沿用手势的边界处理和日期推断。其他过渡直接采用模型算出的目标轨迹。
     private func applyTransitionRange(
-        _ range: (min: CGFloat, max: CGFloat), isUserInteraction: Bool, isCenterSnap: Bool
+        _ range: (min: CGFloat, max: CGFloat), isUserInteraction: Bool, kind: XRangeTransitionKind
     ) {
-        if isCenterSnap {
+        if kind == .centerSnap {
             changeXRangeByUserInteraction(min: range.min, max: range.max)
         } else if chartModel.applyVisibleXRange(range) {
             refreshAfterXRangeChange(isUserInteraction: isUserInteraction)
