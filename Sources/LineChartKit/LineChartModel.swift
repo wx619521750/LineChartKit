@@ -126,14 +126,13 @@ import UIKit
 
 extension ChartModel {
 
-    /// 用原始点的 X 最小值和最大值初始化窗口，再按 X 升序排序。
+    /// 将原始点按 X 升序排序，再用首尾点初始化窗口。
     /// 空数据时两端使用同一个当前时间，后续窗口更新时才应用 X 轴边界策略。
     func initializeXRangeAndSortPoints() {
-        let xs = lineModel.points.map { $0.x }
-        let now = Date().timeIntervalSince1970
-        minX = xs.min() ?? now
-        maxX = xs.max() ?? now
         lineModel.points.sort { $0.x < $1.x }
+        let now = Date().timeIntervalSince1970
+        minX = lineModel.points.first?.x ?? now
+        maxX = lineModel.points.last?.x ?? now
     }
 
     /// 清除已缓存的采样点。数据重新加载或捏合结束时，下次准备绘制数据会重新采样。
@@ -426,34 +425,44 @@ extension ChartModel {
 
     /// 应用 X 轴边界策略后更新窗口。返回值表示模型中的范围是否实际变化。
     func updateVisibleXRange(min: Double, max: Double) -> Bool {
-        let range = constrainedXRange(min: min, max: max)
+        let proposed = (min: CGFloat(min), max: CGFloat(max))
+        let range = xRangeBounds().map { constrainedXRange(proposed, within: $0) } ?? proposed
+        return applyVisibleXRange(range)
+    }
+
+    /// 写入已确定的窗口范围，返回是否发生变化。
+    private func applyVisibleXRange(_ range: (min: CGFloat, max: CGFloat)) -> Bool {
         guard range.min != minX || range.max != maxX else { return false }
         minX = range.min
         maxX = range.max
         return true
     }
 
-    /// 从窗口两端减去数据位移。越界时保持窗口宽度并贴到触及的边界。
+    /// 从窗口两端减去数据位移并直接写回。触边时优先平移整个窗口。
     /// 若窗口已贴在这侧边界上，则返回 nil，调用方可直接结束惯性。
-    func translatedXRange(by offset: Double) -> (min: Double, max: Double, hitBoundary: Bool)? {
-        let proposedMin = minX - offset
-        let proposedMax = maxX - offset
-        let padding = centerRangePadding(forWidth: maxX - minX)
-        guard let bounds = xRangeBounds(centerPadding: padding) else {
-            return (proposedMin, proposedMax, false)
+    func translateVisibleXRange(by offset: Double) -> (changed: Bool, hitBoundary: Bool)? {
+        let proposed = (min: minX - CGFloat(offset), max: maxX - CGFloat(offset))
+        guard let bounds = xRangeBounds() else {
+            return (applyVisibleXRange(proposed), false)
         }
 
+        let padding = centerRangePadding(forWidth: maxX - minX)
+        let lowerBound = bounds.min - padding
+        let upperBound = bounds.max + padding
         let distance: CGFloat
-        if proposedMin < bounds.min {
-            distance = bounds.min - minX
-        } else if proposedMax > bounds.max {
-            distance = bounds.max - maxX
+        if proposed.min < lowerBound {
+            distance = lowerBound - minX
+        } else if proposed.max > upperBound {
+            distance = upperBound - maxX
         } else {
-            return (proposedMin, proposedMax, false)
+            return (applyVisibleXRange(proposed), false)
         }
 
         guard distance != 0 else { return nil }
-        return (Double(minX + distance), Double(maxX + distance), true)
+        let translated = (min: minX + distance, max: maxX + distance)
+        // 窗口比允许范围宽时，贴到一侧后仍需裁剪另一侧。
+        let range = constrainedXRange(translated, within: bounds)
+        return (applyVisibleXRange(range), true)
     }
 
     /// 以数据坐标 anchorX 为锚缩放初始窗口。达到最小跨度时保持锚点在原窗口中的相对位置。
@@ -478,8 +487,11 @@ extension ChartModel {
     }
 
     /// 中线模式限制窗口中心并保留请求跨度，普通模式分别限制左右端点。
-    private func constrainedXRange(min: Double, max: Double) -> (min: CGFloat, max: CGFloat) {
-        guard let bounds = xRangeBounds() else { return (min, max) }
+    private func constrainedXRange(
+        _ range: (min: CGFloat, max: CGFloat),
+        within bounds: (min: CGFloat, max: CGFloat)
+    ) -> (min: CGFloat, max: CGFloat) {
+        let (min, max) = range
         let width = max - min
         let padding = centerRangePadding(forWidth: width)
         guard hasCenterCrossLine, width.isFinite, width >= 0, bounds.min <= bounds.max else {
@@ -497,23 +509,45 @@ extension ChartModel {
         hasCenterCrossLine ? max(0, width * 0.5) : 0
     }
 
-    /// 按日期模式以当前 maxX 为右端重设窗口。hour 至 year 使用固定秒数，none 保留范围。
-    func applyDateMode(_ mode: DateMode) {
+    /// 中线模式初始化时以最新数据点为中心，手动切换时以当前中线为中心。
+    /// 普通模式和无数据的初始化以 maxX 为右端。.none 保留窗口跨度。
+    func applyDateMode(_ mode: DateMode, isInitialLoad: Bool) {
         dateMode = mode
+        if mode == .none, !isInitialLoad { return }
+
+        let currentWidth = maxX - minX
+        let width: CGFloat
         switch dateMode {
         case .hour:
-            minX = maxX-3600
+            width = 3600
         case .day:
-            minX = maxX-3600*24
+            width = 3600 * 24
         case .week:
-            minX = maxX-3600*24*7
+            width = 3600 * 24 * 7
         case .month:
-            minX = maxX-3600*24*30
+            width = 3600 * 24 * 30
         case .year:
-            minX = maxX-3600*24*30*12
+            width = 3600 * 24 * 30 * 12
         case .none:
-            break
+            width = currentWidth
         }
+
+        let centerX: CGFloat?
+        if !hasCenterCrossLine {
+            centerX = nil
+        } else if isInitialLoad {
+            centerX = lineModel.points.last(where: { $0.dataType == .data }).map { CGFloat($0.x) }
+        } else {
+            centerX = minX + currentWidth * 0.5
+        }
+
+        guard let centerX else {
+            if mode != .none { minX = maxX - width }
+            return
+        }
+        let halfWidth = centerRangePadding(forWidth: width)
+        minX = centerX - halfWidth
+        maxX = centerX + halfWidth
     }
 
     /// 按实际 X 跨度推断日期模式，只有模式实际变化才返回 true。
@@ -535,18 +569,18 @@ extension ChartModel {
         return dateMode != previousMode
     }
 
-    /// 返回有界策略的边界，并按需加上两侧留白。无限制或数据边界不可用时返回 nil。
-    private func xRangeBounds(centerPadding: CGFloat = 0) -> (min: CGFloat, max: CGFloat)? {
+    /// 返回有界策略的原始边界。无限制或数据边界不可用时返回 nil。
+    private func xRangeBounds() -> (min: CGFloat, max: CGFloat)? {
         switch XRangeType {
         case .unlimited:
             return nil
         case .limitedByData:
             guard let first = lineModel.points.first,
                   let last = lineModel.points.last else { return nil }
-            return (first.x - centerPadding, last.x + centerPadding)
+            return (CGFloat(first.x), CGFloat(last.x))
         case .distaceByNow(let distance):
-            let now = Date().timeIntervalSince1970
-            return (now - distance - centerPadding, now + centerPadding)
+            let now = CGFloat(Date().timeIntervalSince1970)
+            return (now - CGFloat(distance), now)
         }
     }
 

@@ -157,7 +157,6 @@ import UIKit
     /// 原地修改数据后重新排序、重置采样缓存和初始窗口，并请求重绘。
     public func reloadData() {
         dealData()
-        setNeedsDisplay()
     }
 }
 
@@ -165,15 +164,13 @@ import UIKit
 
 extension LineChartView {
 
-    /// 初始化 X 轴窗口并排序原始点，再清除缓存、更新绘制模型、应用日期模式和通知代理。
+    /// 排序原始点并清除缓存，再按日期模式初始化窗口并请求重绘。
     private func dealData() {
         if centerSnap != nil { stopHorizontalMotion() }
         chartModel.initializeXRangeAndSortPoints()
         chartModel.invalidateSamplingCache()
-        dealModels()
-        changeDateMode(mode: chartModel.dateMode)
+        changeDateMode(mode: chartModel.dateMode, isInitialLoad: true)
         delegate?.lineChartViewDateModeChanged?(chartView: self, mode: chartModel.dateMode)
-        delegate?.lineChartViewXRangeChanged?(chartView: self, min: chartModel.minX, max: chartModel.maxX)
     }
 
     /// 先由模型更新可视区统计和绘制点，再通知 Y 轴代理。
@@ -210,7 +207,13 @@ extension LineChartView {
 
     /// 裁剪请求范围后写回模型，实际变化时请求重绘并回调，最后按窗口跨度检查日期模式。
     private func updateXRange(min: Double, max: Double, isUserInteraction: Bool) {
-        if chartModel.updateVisibleXRange(min: min, max: max) {
+        let changed = chartModel.updateVisibleXRange(min: min, max: max)
+        handleXRangeUpdate(changed: changed, isUserInteraction: isUserInteraction)
+    }
+
+    /// 对已写入模型的窗口统一处理刷新、通知和日期模式检查。
+    private func handleXRangeUpdate(changed: Bool, isUserInteraction: Bool) {
+        if changed {
             setNeedsDisplay()
             notifyXRangeChanged(isUserInteraction: isUserInteraction)
         }
@@ -227,12 +230,16 @@ extension LineChartView {
             max: chartModel.maxX
         )
     }
-    /// 按日期模式以当前 maxX 为右端重设窗口。hour 至 year 使用固定秒数；none 保留范围。随后重绘并通知 X 范围。
-    public func changeDateMode(mode:DateMode){
+    /// 切换日期模式。中线模式保持当前中线的 X 值，普通模式保持右端 X 值。
+    public func changeDateMode(mode: DateMode) {
+        changeDateMode(mode: mode, isInitialLoad: false)
+    }
+
+    private func changeDateMode(mode: DateMode, isInitialLoad: Bool) {
         if centerSnap != nil { stopHorizontalMotion() }
-        chartModel.applyDateMode(mode)
-        self.setNeedsDisplay()
-        delegate?.lineChartViewXRangeChanged?(chartView: self, min: chartModel.minX, max: chartModel.maxX)
+        chartModel.applyDateMode(mode, isInitialLoad: isInitialLoad)
+        setNeedsDisplay()
+        notifyXRangeChanged(isUserInteraction: false)
     }
 
 
@@ -470,12 +477,12 @@ extension LineChartView {
         return chartModel.dataXOffset(forHorizontalFraction: translationX / width)
     }
 
-    /// 应用模型算出的平移范围，并返回是否可继续惯性滑动。
+    /// 由模型应用平移，通知范围变化并返回是否可继续惯性滑动。
     @discardableResult
     private func shiftVisibleRange(by dataOffset: Double) -> Bool {
-        guard let range = chartModel.translatedXRange(by: dataOffset) else { return false }
-        changeXRangeByUserInteraction(min: range.min, max: range.max)
-        return !range.hitBoundary
+        guard let result = chartModel.translateVisibleXRange(by: dataOffset) else { return false }
+        handleXRangeUpdate(changed: result.changed, isUserInteraction: true)
+        return !result.hitBoundary
     }
 
     /// 惯性开启且离手速度绝对值超过启动阈值时开始逐帧减速，其余情况直接尝试中线吸附。
