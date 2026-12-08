@@ -784,7 +784,7 @@ extension LineChartDrawer {
         drawCenterCrossLine(in: clipRect, ctx: ctx)
     }
 
-    /// 在内容区中央按配置绘制垂直中线，在底部画同色、尖端朝上的实心三角形。样式为 .none 或绘图区无尺寸时跳过。
+    /// 在内容区中央绘制垂直中线，底部绘制同色、尖端朝上的实心等边三角形。
     private func drawCenterCrossLine(in contentRect: CGRect, ctx: CGContext) {
         guard contentRect.width > 0, contentRect.height > 0,
               let color = configureLineStyle(chartModel.xAxisCenterCrossLineStyle, ctx: ctx) else { return }
@@ -795,9 +795,10 @@ extension LineChartDrawer {
         ctx.addLine(to: CGPoint(x: centerX, y: bottom))
         ctx.strokePath()
 
-        // 三角形默认宽 10 点、高 6 点，小绘图区内缩小至可用尺寸。
-        let halfWidth: CGFloat = min(5, contentRect.width * 0.5)
-        let height: CGFloat = min(6, contentRect.height)
+        // 等边三角形的高为半边长乘以 √3，小绘图区内等比缩小。
+        let heightRatio = CGFloat(3).squareRoot()
+        let halfWidth = min(5, contentRect.width * 0.5, contentRect.height / heightRatio)
+        let height = halfWidth * heightRatio
         ctx.setFillColor(color.cgColor)
         ctx.move(to: CGPoint(x: centerX, y: bottom - height))
         ctx.addLine(to: CGPoint(x: centerX + halfWidth, y: bottom))

@@ -96,7 +96,7 @@ public extension ChartModel{
         gapStyle = .distance(7200)
         XRangeType              = .limitedByData
         xAxisCenterCrossLineStyle = .none
-        xAxisCenterCrossLineStyle = .line(width: 1, color: .red)
+        xAxisCenterCrossLineStyle = .dashLine(width: 1, color: .red, lengths: [4,2])
         doubleTapBehavior = .zoomIn
     }
 
