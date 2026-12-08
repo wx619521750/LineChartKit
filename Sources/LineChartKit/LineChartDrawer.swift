@@ -1221,26 +1221,19 @@ extension LineChartDrawer {
         guard leftX.isFinite, rightX.isFinite else { return }
 
         let calendar = Calendar.current
-        let firstDataX = chartModel.lineModel.points.first?.x ?? leftX
-        let firstDataMonthX = calendar.dateInterval(of: .month, for: Date(timeIntervalSince1970: firstDataX))
-            .map { CGFloat($0.start.timeIntervalSince1970) } ?? firstDataX
-        let startX = component == .year ? max(leftX, firstDataX) : leftX
-        guard startX <= rightX,
-              var period = calendar.dateInterval(of: component, for: Date(timeIntervalSince1970: startX))
+        guard var period = calendar.dateInterval(of: component, for: Date(timeIntervalSince1970: leftX))
         else { return }
 
         var anchors: [(date: Date, x: CGFloat)] = []
         while period.start.timeIntervalSince1970 <= rightX {
             let boundary = CGFloat(period.start.timeIntervalSince1970)
             let end = CGFloat(period.end.timeIntervalSince1970)
-            if component == .year, max(boundary, firstDataX) > leftX {
-                let lowerBound = max(boundary, firstDataMonthX, leftX)
-                if let tick = ticks.filter({ $0 >= lowerBound && $0 < end && $0 <= rightX }).min() {
-                    anchors.append((period.start, tick))
-                }
-            } else {
-                anchors.append((period.start, boundary))
+            var anchor = boundary
+            if component == .year, boundary > leftX,
+               let tick = ticks.filter({ $0 >= boundary && $0 < end && $0 <= rightX }).min() {
+                anchor = tick
             }
+            anchors.append((period.start, anchor))
             guard end <= rightX, let next = calendar.dateInterval(of: component, for: period.end),
                   next.start > period.start else { break }
             period = next
