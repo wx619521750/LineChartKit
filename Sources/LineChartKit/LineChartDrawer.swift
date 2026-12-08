@@ -1198,7 +1198,7 @@ extension LineChartDrawer {
         }
     }
 
-    /// 浮动标签在所属区间内贴左，遇到下一日期或年份边界时优先向左避让。
+    /// 浮动标签按配置贴在所属区间的左侧或右侧，优先避让日期或年份边界。
     private func drawBottomAxisFlowDate(ticks: [CGFloat], below labelBottom: CGFloat, ctx: CGContext) {
         let component: Calendar.Component
         switch chartModel.dateMode {
@@ -1263,7 +1263,15 @@ extension LineChartDrawer {
                 string: LineChartDateFormatter.string(from: timestamp, format: component == .day ? "yyyy/MM/dd" : "yyyy"),
                 attributes: [.font: font, .foregroundColor: color]
             )
-            let labelX = nextBoundaryX.map { max(startX, min(clipLeft, $0 - ceil(text.size().width))) } ?? clipLeft
+            let labelX: CGFloat
+            switch chartModel.bottomAxisFlowDateDirection {
+            case .fromLeft:
+                labelX = nextBoundaryX.map { max(startX, min(clipLeft, $0 - ceil(text.size().width))) } ?? clipLeft
+            case .fromRight:
+                let width = ceil(text.size().width)
+                let preferredX = max(startX, clipRight - width)
+                labelX = nextBoundaryX.map { min(preferredX, $0 - width) } ?? preferredX
+            }
             ctx.saveGState()
             ctx.clip(to: CGRect(x: clipLeft, y: y, width: clipRight - clipLeft, height: layer.bounds.height - y))
             drawAttributedText(text, point: CGPoint(x: labelX, y: y), anchor: .minxminy, ctx: ctx)

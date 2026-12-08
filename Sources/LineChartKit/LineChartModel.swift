@@ -66,6 +66,8 @@ import UIKit
     /// 日期刻度下方的浮动标签。使用 .bottom 启用，offset 为与主刻度文字之间的间距。
     /// 小时和日视图显示日期，周、月和年视图显示年份。
     public var bottomAxisFlowDateStyel:AxisLabelStyle = .none
+    /// 浮动日期或年份标签的推入方向。
+    public var bottomAxisFlowDateDirection: BottomAxisFlowDateDirection = .fromLeft
     /// 左侧 Y 轴范围的端点标签样式，当前绘制器尚未绘制这组标签。
     public var leftAxisMaxMinStyel:AxisLabelStyle = .none
     /// 右侧 Y 轴窗口上下界的标签样式。它表示坐标轴边界值，与绘制点的最值标签是两套配置。
@@ -1029,6 +1031,14 @@ public enum AxisLabelStyle{
     case right(color:UIColor,font:UIFont,offset:CGFloat?)
     /// 不绘制标签。
     case none
+}
+
+/// 浮动日期或年份标签在底轴上的吸附方向。
+@objc public enum BottomAxisFlowDateDirection: Int {
+    /// 标签贴左，遇到下一个区间边界时向左避让。
+    case fromLeft
+    /// 标签贴右，遇到当前区间起点时向右避让。
+    case fromRight
 }
 
 public enum AxisStepType{

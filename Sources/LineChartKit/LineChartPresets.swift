@@ -77,7 +77,7 @@ public extension ChartModel{
 
         bottomAxisMaxMinStyel     = .bottom(color: .rightLabelColor, font: .systemFont(ofSize: 11), offset: 20)
         bottomAxisFlowDateStyel = .bottom(color: .rightLabelColor, font: .systemFont(ofSize: 11), offset: 0)
-
+        bottomAxisFlowDateDirection = .fromLeft
         horizontalLines = [
             .init(y: maxThreshold, lineStyle: .dashLine(width: 1, color: .lineColorRed, lengths: [5, 5]),
                   lableStyle: .left(color: .lineColorRed, font: .systemFont(ofSize: 11), offset: 0)),
