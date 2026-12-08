@@ -26,6 +26,10 @@ import UIKit
     @objc optional func lineChartViewAxisGraduationFormatStr(chartView:LineChartView,direction:AxisDirection,value:Double,color:UIColor,font:UIFont)->NSAttributedString?
     /// 格式化底部窗口端点的标签。时间图的 x 为 Unix 秒，颜色和字体取自标签样式。
     @objc optional func lineChartViewBottomAxisMaxMinFormatStr(chartView:LineChartView,x:Double,color:UIColor,font:UIFont)->NSAttributedString
+    /// 格式化底部浮动日期或年份。x 为该日或该年的起始 Unix 秒，返回 nil 时使用默认富文本。
+    @objc optional func lineChartViewBottomAxisFlowDateFormatStr(
+        chartView: LineChartView, x: Double, mode: DateMode, color: UIColor, font: UIFont
+    ) -> NSAttributedString?
 
     /// 按给定窗口的起止 X 值生成日期刻度及日期模板。未实现或返回 nil 时使用默认刻度。
     @objc optional func lineChartViewDateAdaptStamps(chartView:LineChartView,minX:Double,maxX:Double)->DateAdaptStampsModel?

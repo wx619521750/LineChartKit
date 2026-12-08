@@ -63,6 +63,9 @@ import UIKit
     public var topAxisMaxMinStyel:AxisLabelStyle = .none
     /// 底部窗口首尾 X 值对应的时间标签样式，与底部间隔刻度独立。
     public var bottomAxisMaxMinStyel:AxisLabelStyle = .none
+    /// 日期刻度下方的浮动标签。使用 .bottom 启用，offset 为与主刻度文字之间的间距。
+    /// 小时和日视图显示日期，周、月和年视图显示年份。
+    public var bottomAxisFlowDateStyel:AxisLabelStyle = .none
     /// 左侧 Y 轴范围的端点标签样式，当前绘制器尚未绘制这组标签。
     public var leftAxisMaxMinStyel:AxisLabelStyle = .none
     /// 右侧 Y 轴窗口上下界的标签样式。它表示坐标轴边界值，与绘制点的最值标签是两套配置。

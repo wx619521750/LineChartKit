@@ -60,7 +60,7 @@ public extension ChartModel{
     /// 就地应用氡浓度预设。两个阈值确定参考线、三个描边色带和 Y 轴自适应必须覆盖的区间。
     private func setupRadonStyle(minThreshold: Double, maxThreshold: Double) {
 
-        chartContentInsert = .init(top: 8, left: 40, bottom: 40, right: 40)
+        chartContentInsert = .init(top: 8, left: 40, bottom: 60, right: 40)
         yRangeType = .selfAdaptVisibleWithMinMax(min: minThreshold, max: maxThreshold)
         lineModel.datalineStyle = .monotoneCubic(width: 3, color: .black)
         enableDeceleration = true
@@ -75,7 +75,8 @@ public extension ChartModel{
         rightAxisDataMaxMinStyel  = .left(color: .rightLabelColor,  font: .systemFont(ofSize: 11), offset: 0)
         rightAxisDataAvarageStyle  = .right(color: .rightLabelColor,  font: .systemFont(ofSize: 11), offset: 0)
 
-        bottomAxisMaxMinStyel     = .bottom(color: .rightLabelColor, font: .systemFont(ofSize: 11), offset: 0)
+        bottomAxisMaxMinStyel     = .bottom(color: .rightLabelColor, font: .systemFont(ofSize: 11), offset: 20)
+        bottomAxisFlowDateStyel = .bottom(color: .rightLabelColor, font: .systemFont(ofSize: 11), offset: 0)
 
         horizontalLines = [
             .init(y: maxThreshold, lineStyle: .dashLine(width: 1, color: .lineColorRed, lengths: [5, 5]),
@@ -89,7 +90,7 @@ public extension ChartModel{
             .init(top:  minThreshold, bottom:  0, topColor: .lineColorGreen,bottomColor: .lineColorGreen)
         ]
 
-        horizontalAxisFullFrame = true
+        horizontalAxisFullFrame = false
         verticalAxisFullFrame   = false
         bottomGraduationStepType = .dateAdapt
         gapStyle = .distance(7200)
@@ -117,7 +118,6 @@ public extension ChartModel{
         rightAxisMaxMinStyel      = .none
         rightAxisDataMaxMinStyel  = .left(color: .rightLabelColor,  font: .systemFont(ofSize: 11), offset: 0)
         bottomAxisMaxMinStyel     = .bottom(color: .rightLabelColor, font: .systemFont(ofSize: 11), offset: 0)
-
         horizontalLines = []
         verticalColorRnages = [.init(top: 100, bottom: -50, topColor: .lineColorBlue,bottomColor: .lineColorBlue)]
         horizontalAxisFullFrame = true

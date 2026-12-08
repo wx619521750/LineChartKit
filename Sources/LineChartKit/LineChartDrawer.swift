@@ -1162,6 +1162,15 @@ extension LineChartDrawer {
         guard case .bottom(let color, let font, let offset) = chartModel.bottomAxisLabelStyel else { return }
         let labels = bottomAxisLabels()
         let bottomY = layer.bounds.height - chartModel.chartContentInsert.bottom
+        let labelY = bottomY + (offset ?? 0)
+        var labelHeight = font.lineHeight
+        let showsFlowDate: Bool
+        if case .bottom = chartModel.bottomAxisFlowDateStyel,
+           case .dateAdapt = chartModel.bottomGraduationStepType {
+            showsFlowDate = true
+        } else {
+            showsFlowDate = false
+        }
 
         for label in labels {
             let x = ptPointFromPoint(point: .init(x: label.value, y: 0)).x
@@ -1172,15 +1181,94 @@ extension LineChartDrawer {
                 color: color,
                 font: font
             )
+            if showsFlowDate {
+                labelHeight = max(labelHeight, text.size().height)
+            }
             drawAttributedText(
                 text,
-                point: CGPoint(x: x, y: bottomY + (offset ?? 0)),
+                point: CGPoint(x: x, y: labelY),
                 anchor: .centerxminy,
                 ctx: ctx
             )
             addBottomGraduation(atX: x, bottomY: bottomY, ctx: ctx)
         }
         ctx.strokePath()
+        if showsFlowDate {
+            drawBottomAxisFlowDate(ticks: labels.map(\.value), below: labelY + labelHeight, ctx: ctx)
+        }
+    }
+
+    /// 浮动标签在所属区间内贴左，遇到下一日期或年份边界时优先向左避让。
+    private func drawBottomAxisFlowDate(ticks: [CGFloat], below labelBottom: CGFloat, ctx: CGContext) {
+        let component: Calendar.Component
+        switch chartModel.dateMode {
+        case .hour, .day: component = .day
+        case .week, .month, .year: component = .year
+        case .none: return
+        }
+        guard case .bottom(let color, let font, let offset) = chartModel.bottomAxisFlowDateStyel else { return }
+
+        let rect = chartContentRect
+        let span = chartModel.maxX - chartModel.minX
+        let y = labelBottom + (offset ?? 4)
+        guard rect.width > 0, span.isFinite, span > 0, y < layer.bounds.height else { return }
+
+        let axisLeft = chartModel.horizontalAxisFullFrame ? 0 : rect.minX
+        let axisRight = chartModel.horizontalAxisFullFrame ? layer.bounds.width : rect.maxX
+        let unitsPerPoint = span / rect.width
+        let leftX = chartModel.minX + (axisLeft - rect.minX) * unitsPerPoint
+        let rightX = chartModel.maxX + (axisRight - rect.maxX) * unitsPerPoint
+        guard leftX.isFinite, rightX.isFinite else { return }
+
+        let calendar = Calendar.current
+        let firstDataX = chartModel.lineModel.points.first?.x ?? leftX
+        let firstDataMonthX = calendar.dateInterval(of: .month, for: Date(timeIntervalSince1970: firstDataX))
+            .map { CGFloat($0.start.timeIntervalSince1970) } ?? firstDataX
+        let startX = component == .year ? max(leftX, firstDataX) : leftX
+        guard startX <= rightX,
+              var period = calendar.dateInterval(of: component, for: Date(timeIntervalSince1970: startX))
+        else { return }
+
+        var anchors: [(date: Date, x: CGFloat)] = []
+        while period.start.timeIntervalSince1970 <= rightX {
+            let boundary = CGFloat(period.start.timeIntervalSince1970)
+            let end = CGFloat(period.end.timeIntervalSince1970)
+            if component == .year, max(boundary, firstDataX) > leftX {
+                let lowerBound = max(boundary, firstDataMonthX, leftX)
+                if let tick = ticks.filter({ $0 >= lowerBound && $0 < end && $0 <= rightX }).min() {
+                    anchors.append((period.start, tick))
+                }
+            } else {
+                anchors.append((period.start, boundary))
+            }
+            guard end <= rightX, let next = calendar.dateInterval(of: component, for: period.end),
+                  next.start > period.start else { break }
+            period = next
+        }
+
+        for index in anchors.indices {
+            let anchor = anchors[index]
+            let startX = rect.minX + (anchor.x - chartModel.minX) / unitsPerPoint
+            let clipLeft = max(axisLeft, startX)
+            let nextIndex = index + 1
+            let nextBoundaryX = nextIndex < anchors.count
+                ? rect.minX + (anchors[nextIndex].x - chartModel.minX) / unitsPerPoint
+                : nil
+            let clipRight = min(nextBoundaryX ?? axisRight, axisRight)
+            guard clipLeft < clipRight else { continue }
+            let timestamp = anchor.date.timeIntervalSince1970
+            let text = chartView.delegate?.lineChartViewBottomAxisFlowDateFormatStr?(
+                chartView: chartView, x: timestamp, mode: chartModel.dateMode, color: color, font: font
+            ) ?? NSAttributedString(
+                string: LineChartDateFormatter.string(from: timestamp, format: component == .day ? "yyyy/MM/dd" : "yyyy"),
+                attributes: [.font: font, .foregroundColor: color]
+            )
+            let labelX = nextBoundaryX.map { max(startX, min(clipLeft, $0 - ceil(text.size().width))) } ?? clipLeft
+            ctx.saveGState()
+            ctx.clip(to: CGRect(x: clipLeft, y: y, width: clipRight - clipLeft, height: layer.bounds.height - y))
+            drawAttributedText(text, point: CGPoint(x: labelX, y: y), anchor: .minxminy, ctx: ctx)
+            ctx.restoreGState()
+        }
     }
 
     /// 返回底部刻度的数据 X 值和默认文字。日期模式优先用代理结果，同一组时间戳共用一个日期格式化器。
