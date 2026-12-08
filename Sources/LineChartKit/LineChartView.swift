@@ -197,15 +197,12 @@ extension LineChartView {
     private func dealData() {
         if rangeTransition != nil { stopHorizontalMotion() }
         chartModel.prepareLoadedData()
-        chartModel.invalidateSamplingCache()
         setNeedsDisplay()
     }
 
     /// 先由模型更新可视区统计和绘制点，再通知本帧的 X、Y 范围和日期模式。
     private func dealModels() {
-        let visibleData = chartModel.updateVisibleStatistics()
-        chartModel.updateDrawingPoints(
-            from: visibleData,
+        chartModel.prepareDrawingData(
             isPinching: isPinchingChart,
             allowsCenterSelection: hasValidPlotSize
         )
@@ -262,14 +259,15 @@ extension LineChartView {
     /// 对已写入模型的窗口统一处理刷新、通知和日期模式检查。
     private func handleXRangeUpdate(changed: Bool, isUserInteraction: Bool) {
         if changed {
-            setNeedsDisplay()
-            if isUserInteraction { notifyInteractiveXRangeChanged() }
+            refreshAfterXRangeChange(isUserInteraction: isUserInteraction)
         }
         if chartModel.updateDateModeForVisibleRange(), !changed { setNeedsDisplay() }
     }
 
-    /// 交互产生的范围变化即时通知，供外部同步其他图表。
-    private func notifyInteractiveXRangeChanged() {
+    /// 请求重绘，并即时通知由交互产生的窗口变化。
+    private func refreshAfterXRangeChange(isUserInteraction: Bool) {
+        setNeedsDisplay()
+        guard isUserInteraction else { return }
         delegate?.lineChartViewXRangeChangedByUserInteraction?(
             chartView: self,
             min: chartModel.minX,
@@ -437,8 +435,7 @@ extension LineChartView {
         if isCenterSnap {
             changeXRangeByUserInteraction(min: range.min, max: range.max)
         } else if chartModel.applyVisibleXRange(range) {
-            setNeedsDisplay()
-            if isUserInteraction { notifyInteractiveXRangeChanged() }
+            refreshAfterXRangeChange(isUserInteraction: isUserInteraction)
         }
     }
 }

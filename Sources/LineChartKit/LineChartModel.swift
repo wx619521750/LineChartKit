@@ -134,9 +134,10 @@ import UIKit
 
 extension ChartModel {
 
-    /// 将加载后的原始点按 X 升序排序，供可视区查找使用。
+    /// 重新排序原始点，并清除与旧数据关联的采样缓存。
     func prepareLoadedData() {
         lineModel.points.sort { $0.x < $1.x }
+        invalidateSamplingCache()
     }
 
     /// 窗口两端都为 0 时，按日期模式和已排序的数据计算初始窗口。
@@ -156,18 +157,15 @@ extension ChartModel {
         _ = applyVisibleXRange(range)
     }
 
-    /// 清除已缓存的采样点。数据重新加载或捏合结束时，下次准备绘制数据会重新采样。
+    /// 清除已缓存的采样点。下次准备绘制数据时按当前窗口重新采样。
     func invalidateSamplingCache() {
         samplingCache.invalidate()
     }
 
-    /// 按需初始化 X 窗口，再计算 Y 范围、原始数据平均值和 Gap。
-    /// 返回本阶段使用的曲线、源数据和索引，供绘制点准备使用。
-    func updateVisibleStatistics() -> (
-        lineModel: ChartLineModel,
-        source: [ChartPointModel],
-        visible: Range<Int>,
-        includingReferences: Range<Int>
+    /// 依据同一份可视区索引依次准备轴范围、统计结果和绘制点。
+    func prepareDrawingData(
+        isPinching: Bool,
+        allowsCenterSelection: Bool
     ) {
         initializeXRangeIfNeeded()
         let lineModel = self.lineModel
@@ -180,33 +178,18 @@ extension ChartModel {
         maxY = range.max
         lineModel.visibleAverageY = statistics.average
         updateGapAreas(using: visibleData)
-        return (lineModel, source, ranges.visible, ranges.includingReferences)
-    }
 
-    /// 准备绘制点、Gap 占位、选中样式和绘制点极值。
-    /// 使用统计阶段捕获的源数据和索引。中线模式下，调用方禁用选点时清除绘制列表中的高亮。
-    func updateDrawingPoints(
-        from visibleData: (
-            lineModel: ChartLineModel,
-            source: [ChartPointModel],
-            visible: Range<Int>,
-            includingReferences: Range<Int>
-        ),
-        isPinching: Bool,
-        allowsCenterSelection: Bool
-    ) {
-        let lineModel = visibleData.lineModel
         lineModel.pointsShouldDraw = sampledVisibleData(
-            visibleIndices: visibleData.visible,
-            indicesIncludingReferences: visibleData.includingReferences,
+            visibleIndices: ranges.visible,
+            indicesIncludingReferences: ranges.includingReferences,
             isPinching: isPinching
         )
         if case .distance = gapStyle, !lineModel.emptyAreas.isEmpty {
             addGapModel()
         }
         markCenterSelectionForDrawing(
-            in: visibleData.source,
-            within: visibleData.visible,
+            in: source,
+            within: ranges.visible,
             allowsCenterSelection: allowsCenterSelection
         )
         let drawnExtrema = drawnYExtrema()
