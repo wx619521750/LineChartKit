@@ -8,13 +8,13 @@
 import UIKit
 
 @objc public protocol LineChartViewDelegate:NSObjectProtocol{
-    /// 初始化数据或交互改变日期模式时，报告当前 mode。
+    /// 首次绘制及日期模式变化时，报告当前 mode。
     @objc optional func lineChartViewDateModeChanged(chartView:LineChartView,mode:DateMode)
-    /// 报告模型中实际的窗口 X 范围。时间图中单位为 Unix 秒，范围可包含中线留白。
+    /// 首次绘制及范围变化时，报告实际的窗口 X 范围。时间图使用 Unix 秒，范围可包含中线留白。
     @objc optional func lineChartViewXRangeChanged(chartView:LineChartView,min:Double,max:Double)
-    /// 拖动、捏合、惯性或吸附改变窗口范围时，在普通 X 回调之外触发。
+    /// 用户交互改变窗口范围时即时触发，供调用方同步其他图表。
     @objc optional func lineChartViewXRangeChangedByUserInteraction(chartView:LineChartView,min:Double,max:Double)
-    /// 报告应用固定或自适应策略后的 Y 轴边界。计算绘制模型时可能重复回调。
+    /// 首次绘制及范围变化时，报告应用固定或自适应策略后的 Y 轴边界。
     @objc optional func lineChartViewYRangeChanged(chartView:LineChartView,min:Double,max:Double)
     /// 为数据 Y 值指定的水平参考线返回富文本，color 和 font 是配置提供的默认样式。
     @objc optional func lineChartViewHLineFormatAttributeStr(chartView:LineChartView,y:Double,color:UIColor,font:UIFont)->NSAttributedString
@@ -49,12 +49,22 @@ import UIKit
 
 @objcMembers public class LineChartView: UIView,UIGestureRecognizerDelegate {
     /// 格式化和范围通知的接收方。视图使用弱引用，使用方负责代理的生命周期。
-    public weak var delegate:LineChartViewDelegate?
+    public weak var delegate:LineChartViewDelegate? {
+        didSet {
+            if oldValue !== delegate {
+                lastReportedState = nil
+                setNeedsDisplay()
+            }
+        }
+    }
+    /// 上一次绘制后通知代理的范围和日期模式。为空时发送一组初始值。
+    private var lastReportedState: (minX: CGFloat, maxX: CGFloat, minY: CGFloat, maxY: CGFloat, mode: DateMode)?
     /// 首次使用时绑定当前视图的绘制器。绘制与详情框位置计算共用该实例。
     private lazy var drawer = LineChartDrawer(chartView: self)
     /// 图表配置和数据。替换模型时重新处理数据，原地修改数据后可调用 reloadData。
     public var chartModel = ChartModel(){
         didSet{
+            if oldValue !== chartModel { lastReportedState = nil }
             dealData()
         }
     }
@@ -173,7 +183,7 @@ import UIKit
         drawer.alignedTimestamps(start: start, end: end, step: step, calendar: calendar)
     }
 
-    /// 原地修改数据后重新排序、重置采样缓存和初始窗口，并请求重绘。
+    /// 原地修改数据后重新排序、清除采样缓存并请求重绘，保留已设置的窗口。
     public func reloadData() {
         dealData()
     }
@@ -183,18 +193,15 @@ import UIKit
 
 extension LineChartView {
 
-    /// 排序原始点并清除缓存，再按日期模式初始化窗口并请求重绘。
+    /// 排序原始点、清除缓存并请求重绘。窗口由模型在准备可视区时按需初始化。
     private func dealData() {
         if rangeTransition != nil { stopHorizontalMotion() }
-        chartModel.initializeXRangeAndSortPoints()
+        chartModel.prepareLoadedData()
         chartModel.invalidateSamplingCache()
-        chartModel.applyDateMode(chartModel.dateMode, isInitialLoad: true)
         setNeedsDisplay()
-        notifyXRangeChanged(isUserInteraction: false)
-        delegate?.lineChartViewDateModeChanged?(chartView: self, mode: chartModel.dateMode)
     }
 
-    /// 先由模型更新可视区统计和绘制点，再通知 Y 轴代理。
+    /// 先由模型更新可视区统计和绘制点，再通知本帧的 X、Y 范围和日期模式。
     private func dealModels() {
         let visibleData = chartModel.updateVisibleStatistics()
         chartModel.updateDrawingPoints(
@@ -202,7 +209,27 @@ extension LineChartView {
             isPinching: isPinchingChart,
             allowsCenterSelection: hasValidPlotSize
         )
-        delegate?.lineChartViewYRangeChanged?(chartView: self, min: chartModel.minY, max: chartModel.maxY)
+        notifyDrawingState()
+    }
+
+    /// 首次发送全部值，后续只发送相较上次绘制发生变化的项。
+    private func notifyDrawingState() {
+        guard let delegate else { return }
+        let previous = lastReportedState
+        let state = (
+            minX: chartModel.minX, maxX: chartModel.maxX,
+            minY: chartModel.minY, maxY: chartModel.maxY, mode: chartModel.dateMode
+        )
+        lastReportedState = state
+        if previous?.minX != state.minX || previous?.maxX != state.maxX {
+            delegate.lineChartViewXRangeChanged?(chartView: self, min: state.minX, max: state.maxX)
+        }
+        if previous?.minY != state.minY || previous?.maxY != state.maxY {
+            delegate.lineChartViewYRangeChanged?(chartView: self, min: state.minY, max: state.maxY)
+        }
+        if previous?.mode != state.mode {
+            delegate.lineChartViewDateModeChanged?(chartView: self, mode: state.mode)
+        }
     }
 
 }
@@ -215,7 +242,7 @@ extension LineChartView {
     /// - Parameters:
     ///   - min: 请求的左侧 X 值，时间图中为 Unix 秒。
     ///   - max: 请求的右侧 X 值，时间图中为 Unix 秒。
-    /// 应用边界策略后，如范围变化则通知普通范围代理。
+    /// 应用边界策略后，如范围变化则请求重绘并在绘制时通知代理。
     public func changeXRange(min:Double,max:Double){
         if rangeTransition != nil { stopHorizontalMotion() }
         updateXRange(min: min, max: max, isUserInteraction: false)
@@ -236,15 +263,13 @@ extension LineChartView {
     private func handleXRangeUpdate(changed: Bool, isUserInteraction: Bool) {
         if changed {
             setNeedsDisplay()
-            notifyXRangeChanged(isUserInteraction: isUserInteraction)
+            if isUserInteraction { notifyInteractiveXRangeChanged() }
         }
-        autoChangeDateMode()
+        if chartModel.updateDateModeForVisibleRange(), !changed { setNeedsDisplay() }
     }
 
-    /// 将模型中的实际范围发给普通代理。如果 isUserInteraction 为 true，也发送交互范围回调。
-    private func notifyXRangeChanged(isUserInteraction: Bool) {
-        delegate?.lineChartViewXRangeChanged?(chartView: self, min: chartModel.minX, max: chartModel.maxX)
-        guard isUserInteraction else { return }
+    /// 交互产生的范围变化即时通知，供外部同步其他图表。
+    private func notifyInteractiveXRangeChanged() {
         delegate?.lineChartViewXRangeChangedByUserInteraction?(
             chartView: self,
             min: chartModel.minX,
@@ -258,16 +283,11 @@ extension LineChartView {
 
     /// 从日期选择控件调用时，可将过渡中的 X 范围同时发送给交互代理。
     public func changeDateMode(mode: DateMode, isUserInteraction: Bool) {
-        let target = chartModel.dateModeXRange(mode, isInitialLoad: false)
+        let target = chartModel.dateModeXRange(mode)
         chartModel.dateMode = mode
         startRangeTransition(to: target, isUserInteraction: isUserInteraction)
     }
 
-    /// 按实际 X 跨度推断日期模式，结果变化时回调。跨度超过年模式阈值时保留现有模式。
-    private func autoChangeDateMode() {
-        guard chartModel.updateDateModeForVisibleRange() else { return }
-        delegate?.lineChartViewDateModeChanged?(chartView: self, mode: chartModel.dateMode)
-    }
 }
 
 // MARK: - Tooltip Selection
@@ -293,12 +313,8 @@ extension LineChartView {
 
         let position = horizontalPositionInPlot(at: gesture.location(in: self).x)
         guard let target = chartModel.doubleTapTarget(atHorizontalFraction: position.offset / position.width) else { return }
-        let previousMode = chartModel.dateMode
         chartModel.dateMode = target.mode
         startRangeTransition(to: target.range, isUserInteraction: true)
-        if previousMode != target.mode {
-            delegate?.lineChartViewDateModeChanged?(chartView: self, mode: chartModel.dateMode)
-        }
     }
     /// 普通模式下优先关闭被命中的详情，否则选择最近绘制点。中线模式下只有点击打断水平运动后才重新吸附。
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
@@ -379,7 +395,6 @@ extension LineChartView {
         if start == target {
             stopHorizontalMotion()
             setNeedsDisplay()
-            notifyXRangeChanged(isUserInteraction: false)
             return
         }
         guard window != nil, duration.isFinite, duration > 0 else {
@@ -423,7 +438,7 @@ extension LineChartView {
             changeXRangeByUserInteraction(min: range.min, max: range.max)
         } else if chartModel.applyVisibleXRange(range) {
             setNeedsDisplay()
-            notifyXRangeChanged(isUserInteraction: isUserInteraction)
+            if isUserInteraction { notifyInteractiveXRangeChanged() }
         }
     }
 }

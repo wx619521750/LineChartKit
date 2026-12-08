@@ -134,13 +134,26 @@ import UIKit
 
 extension ChartModel {
 
-    /// 将原始点按 X 升序排序，再用首尾点初始化窗口。
-    /// 空数据时两端使用同一个当前时间，后续窗口更新时才应用 X 轴边界策略。
-    func initializeXRangeAndSortPoints() {
+    /// 将加载后的原始点按 X 升序排序，供可视区查找使用。
+    func prepareLoadedData() {
         lineModel.points.sort { $0.x < $1.x }
+    }
+
+    /// 窗口两端都为 0 时，按日期模式和已排序的数据计算初始窗口。
+    private func initializeXRangeIfNeeded() {
+        guard minX == 0, maxX == 0 else { return }
+
         let now = Date().timeIntervalSince1970
-        minX = lineModel.points.first?.x ?? now
-        maxX = lineModel.points.last?.x ?? now
+        let firstX = CGFloat(lineModel.points.first?.x ?? now)
+        let lastX = CGFloat(lineModel.points.last?.x ?? now)
+        let width = dateModeWidth(dateMode)
+        let range: (min: CGFloat, max: CGFloat)
+        if hasCenterCrossLine, let latest = lineModel.points.last(where: { $0.dataType == .data }) {
+            range = centeredXRange(at: CGFloat(latest.x), width: width ?? (lastX - firstX))
+        } else {
+            range = (min: width.map { lastX - $0 } ?? firstX, max: lastX)
+        }
+        _ = applyVisibleXRange(range)
     }
 
     /// 清除已缓存的采样点。数据重新加载或捏合结束时，下次准备绘制数据会重新采样。
@@ -148,14 +161,15 @@ extension ChartModel {
         samplingCache.invalidate()
     }
 
-    /// 更新当前窗口的 Y 轴范围、原始数据平均值和 Gap。
-    /// 返回本阶段使用的曲线、源数据和索引，供 Y 轴通知后的绘制准备使用。
+    /// 按需初始化 X 窗口，再计算 Y 范围、原始数据平均值和 Gap。
+    /// 返回本阶段使用的曲线、源数据和索引，供绘制点准备使用。
     func updateVisibleStatistics() -> (
         lineModel: ChartLineModel,
         source: [ChartPointModel],
         visible: Range<Int>,
         includingReferences: Range<Int>
     ) {
+        initializeXRangeIfNeeded()
         let lineModel = self.lineModel
         let source = lineModel.points
         let ranges = visiblePointRanges(in: source)
@@ -505,7 +519,7 @@ extension ChartModel {
             return nil
         case .dateMode:
             guard let nextMode = nextDoubleTapDateMode else { return nil }
-            let range = dateModeXRange(nextMode, isInitialLoad: false)
+            let range = dateModeXRange(nextMode)
             return (hasCenterCrossLine ? boundedXRange(range) : range, nextMode)
         case .zoomIn, .zoomOut:
             let zoomingIn = doubleTapBehavior == .zoomIn
@@ -560,46 +574,29 @@ extension ChartModel {
         hasCenterCrossLine ? max(0, width * 0.5) : 0
     }
 
-    /// 立即应用日期模式和窗口，用于初始化。
-    func applyDateMode(_ mode: DateMode, isInitialLoad: Bool) {
-        let range = dateModeXRange(mode, isInitialLoad: isInitialLoad)
-        dateMode = mode
-        _ = applyVisibleXRange(range)
+    /// 切换日期模式时，中线模式保持当前中心，普通模式固定右端。
+    func dateModeXRange(_ mode: DateMode) -> (min: CGFloat, max: CGFloat) {
+        // 首帧前只保留请求的日期模式，初始窗口仍由可视区准备流程计算。
+        guard minX != 0 || maxX != 0, let width = dateModeWidth(mode) else { return (minX, maxX) }
+        guard hasCenterCrossLine else { return (maxX - width, maxX) }
+        let centerX = minX + (maxX - minX) * 0.5
+        return centeredXRange(at: centerX, width: width)
     }
 
-    /// 中线模式初始化以最新数据点为中心，切换时保持当前中线位置。普通模式固定右端。
-    func dateModeXRange(_ mode: DateMode, isInitialLoad: Bool) -> (min: CGFloat, max: CGFloat) {
-        if mode == .none, !isInitialLoad { return (minX, maxX) }
-
-        let currentWidth = maxX - minX
-        let width: CGFloat
+    /// 日期档位的固定跨度，.none 使用已有跨度。
+    private func dateModeWidth(_ mode: DateMode) -> CGFloat? {
         switch mode {
-        case .hour:
-            width = 3600
-        case .day:
-            width = 3600 * 24
-        case .week:
-            width = 3600 * 24 * 7
-        case .month:
-            width = 3600 * 24 * 30
-        case .year:
-            width = 3600 * 24 * 30 * 12
-        case .none:
-            width = currentWidth
+        case .hour: return 3600
+        case .day: return 3600 * 24
+        case .week: return 3600 * 24 * 7
+        case .month: return 3600 * 24 * 30
+        case .year: return 3600 * 24 * 30 * 12
+        case .none: return nil
         }
+    }
 
-        let centerX: CGFloat?
-        if !hasCenterCrossLine {
-            centerX = nil
-        } else if isInitialLoad {
-            centerX = lineModel.points.last(where: { $0.dataType == .data }).map { CGFloat($0.x) }
-        } else {
-            centerX = minX + currentWidth * 0.5
-        }
-
-        guard let centerX else {
-            return (mode == .none ? minX : maxX - width, maxX)
-        }
+    /// 按给定中心和跨度生成左右对称的窗口。
+    private func centeredXRange(at centerX: CGFloat, width: CGFloat) -> (min: CGFloat, max: CGFloat) {
         let halfWidth = centerRangePadding(forWidth: width)
         return (centerX - halfWidth, centerX + halfWidth)
     }
