@@ -8,6 +8,9 @@
 import UIKit
 
 class LineChartDrawer {
+    /// 中线气泡在图表外也可显示，绘制器只返回箭头落点和富文本。
+    typealias CenterTooltip = (tip: CGPoint, text: XYAttrModel)
+
     /// 本轮绘制使用的图表模型，由 draw 更新。各绘制步骤从这里取样式、坐标范围与处理好的数据。
     var chartModel = ChartModel()
     /// 当前绘制目标图层。bounds 提供坐标换算、裁剪和标签布局的尺寸。
@@ -28,7 +31,7 @@ class LineChartDrawer {
         layer: CALayer,
         ctx: CGContext,
         chartModel: ChartModel
-    ) {
+    ) -> CenterTooltip? {
         self.chartModel = chartModel
         self.layer = layer
         drawAxis(ctx: ctx)
@@ -41,7 +44,7 @@ class LineChartDrawer {
         drawAxisDataMaxMinLable(ctx: ctx)
         drawAxisDataAverageLabel(ctx: ctx)
         drawHVLine(ctx: ctx)
-        drawSelection(on: linePath, ctx: ctx)
+        return drawSelection(on: linePath, ctx: ctx)
     }
 }
 
@@ -949,57 +952,69 @@ extension LineChartDrawer {
 extension LineChartDrawer {
 
     /// 中线模式在曲线路径交点画圆。普通模式从绘制列表取高亮点，按配置显示圆点和详情。
-    private func drawSelection(on linePath: CGPath?, ctx: CGContext) {
+    private func drawSelection(on linePath: CGPath?, ctx: CGContext) -> CenterTooltip? {
         if chartModel.hasCenterCrossLine {
-            if let linePath { drawCenterIntersection(on: linePath, ctx: ctx) }
-            return
+            guard let linePath else { return nil }
+            return drawCenterIntersection(on: linePath, ctx: ctx)
         }
 
-        guard let item = chartModel.lineModel.pointsShouldDraw.first(where: { $0.style != .normal }),
-              case let .circle(radius, width, color) = item.style else { return }
+        guard let item = chartModel.markedPointToDraw else { return nil }
         let point = ptPointFromPoint(point: CGPoint(x: item.x, y: item.y))
-        guard isInsideChartContent(point) else { return }
-
-        if item.dataType == .data {
-            drawSelectedDataIndicator(
-                point: point,
-                dataY: item.y,
-                radius: radius,
-                width: width,
-                defaultColor: color,
-                showsGuide: item.showsSelectionTooltip,
-                ctx: ctx
-            )
-            if item.showsSelectionTooltip { drawDataTooltip(item: item, ctx: ctx) }
-        } else if item.showsSelectionTooltip {
-            drawGapTooltip(item: item, ctx: ctx)
-        }
+        guard isInsideChartContent(point) else { return nil }
+        return drawSelectedPoint(item, at: point, dataY: item.y, style: item.style, ctx: ctx)
     }
 
-    /// 仅在曲线的可见部分与中线相交时绘制圆点。Gap 内不画圆点，也不画详情或引导线。
-    private func drawCenterIntersection(on linePath: CGPath, ctx: CGContext) {
+    /// 在实际曲线交点绘制圆点，并读取用户打开的详情。Gap 内不返回气泡内容。
+    private func drawCenterIntersection(on linePath: CGPath, ctx: CGContext) -> CenterTooltip? {
         let rect = chartContentRect
-        guard rect.size.width > 0, rect.size.height > 0,
-              case let .circle(radius, width, color) = ChartPointModel.Style.selection else { return }
+        guard rect.size.width > 0, rect.size.height > 0 else { return nil }
 
         let centerX = chartModel.dataX(atHorizontalFraction: 0.5)
         if case .distance = chartModel.gapStyle,
            chartModel.lineModel.emptyAreas.contains(where: { $0.left < centerX && centerX < $0.right }) {
-            return
+            return nil
         }
 
-        guard let y = linePath.intersectionY(atX: rect.midX, within: rect.minY...rect.maxY) else { return }
+        guard let y = linePath.intersectionY(atX: rect.midX, within: rect.minY...rect.maxY) else { return nil }
         let yFraction = (rect.maxY - y) / rect.height
         let dataY = chartModel.minY + yFraction * (chartModel.maxY - chartModel.minY)
-        drawSelectedDataIndicator(
-            point: CGPoint(x: rect.midX, y: y),
-            dataY: dataY,
-            radius: radius,
-            width: width,
-            defaultColor: color,
-            showsGuide: false,
-            ctx: ctx
+        let item = chartModel.markedPointToDraw
+        return drawSelectedPoint(
+            item, at: CGPoint(x: rect.midX, y: y), dataY: dataY,
+            style: item?.style ?? .selectionCircle, ctx: ctx
         )
+    }
+
+    /// 选中点样式统一决定圆点、普通详情框和浮层气泡的绘制方式。
+    private func drawSelectedPoint(
+        _ item: ChartPointModel?, at point: CGPoint, dataY: Double, style: ChartPointModel.Style, ctx: CGContext
+    ) -> CenterTooltip? {
+        guard let appearance = style.circleAppearance else { return nil }
+        let showsBox = style == .selectionBox
+        if let item, item.dataType == .gap {
+            if showsBox { drawGapTooltip(item: item, ctx: ctx) }
+            return nil
+        }
+
+        drawSelectedDataIndicator(
+            point: point, dataY: dataY, radius: appearance.radius, width: appearance.width,
+            defaultColor: appearance.color, showsGuide: showsBox, ctx: ctx
+        )
+        guard let item else { return nil }
+        switch style {
+        case .circleWithBox:
+            drawDataTooltip(item: item, ctx: ctx)
+            return nil
+        case .circleWithPop:
+            let valueColor = chartModel.verticalColorRnages
+                .first { $0.top > item.y && $0.bottom <= item.y }?.topColor ?? .label
+            return (
+                tip: CGPoint(x: point.x, y: point.y - appearance.radius - 4),
+                text: dataTooltipText(item, color: valueColor, timeColor: .secondaryLabel)
+            )
+        case .normal, .circle:
+            return nil
+        }
     }
 
     /// 判断屏幕点是否落在内容区的四条边界内，边界点也视为在内。
@@ -1082,28 +1097,30 @@ extension LineChartDrawer {
 
     /// 优先读取代理格式化的 X、Y 富文本，其次生成默认详情。按文字调整 detailSize 后重新定位并绘制背景及文字。
     private func drawDataTooltip(item: ChartPointModel, ctx: CGContext) {
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: item.detailFont,
-            .foregroundColor: item.detailColor
-        ]
-        let defaultText = XYAttrModel(
-            xAttr: NSAttributedString(
-                string: LineChartDateFormatter.string(from: item.x, format: "yyyy/MM/dd HH:mm"),
-                attributes: attributes
-            ),
-            yAttr: NSAttributedString(string: String(format: "%.1f", item.y), attributes: attributes)
-        )
-        let text = chartView.delegate?.lineChartViewTapedItemFormatStrs?(
-            chartView: chartView,
-            x: item.x,
-            y: item.y,
-            color: item.detailColor,
-            font: item.detailFont
-        ) ?? defaultText
+        let text = dataTooltipText(item, color: item.detailColor, timeColor: item.detailColor)
         item.detailSize = deteminItemDetaiFrameSize(strs: [text.yAttr, text.xAttr])
         let detailPoint = deteminItemDetailCenter(item: item)
         drawTooltip(ctx: ctx, center: detailPoint, size: item.detailSize)
         drawDataTooltipText(text, center: detailPoint, ctx: ctx)
+    }
+
+    /// 普通详情和中线气泡共用富文本代理，分别提供合适的默认前景色。
+    private func dataTooltipText(_ item: ChartPointModel, color: UIColor, timeColor: UIColor) -> XYAttrModel {
+        if let text = chartView.delegate?.lineChartViewTapedItemFormatStrs?(
+            chartView: chartView, x: item.x, y: item.y, color: color, font: item.detailFont
+        ) {
+            return text
+        }
+        return XYAttrModel(
+            xAttr: NSAttributedString(
+                string: LineChartDateFormatter.string(from: item.x, format: "yyyy/MM/dd HH:mm"),
+                attributes: [.font: item.detailFont, .foregroundColor: timeColor]
+            ),
+            yAttr: NSAttributedString(
+                string: String(format: "%.1f", item.y),
+                attributes: [.font: item.detailFont, .foregroundColor: color]
+            )
+        )
     }
 
     /// 在详情框中垂直排列两段富文本，Y 值在上、X 值在下，整体以 center 为中心。

@@ -7,10 +7,10 @@
 import UIKit
 /// 图表的样式、坐标轴范围和曲线数据。
 @objcMembers public class ChartModel: NSObject{
+    // MARK: - Public Configuration
+
     /// 曲线及其原始点、当前绘制点和统计结果。视图在处理数据后更新派生字段。
     public var lineModel:ChartLineModel = ChartLineModel()
-    /// 当前模型窗口的采样缓存，供绘制数据准备使用。
-    private let samplingCache = LineChartSamplingCache()
     /// 从图层四边到绘图区的内边距，单位为点。参与数据坐标换算、曲线裁剪和标签定位。
     public var chartContentInsert:UIEdgeInsets = .init(top: 0, left: 0, bottom: 0, right: 0)
 
@@ -21,14 +21,9 @@ import UIKit
     public var bottomAxisLineStyle:LineStyle = .none
     /// 绘图区中央的垂直参考线，默认不绘制。
     /// 设为实线或虚线后，在中线与曲线的交点画圆点，交互结束后尝试对齐最近的真实点。
-    /// Gap 内不画圆点。中线模式不显示详情，底部三角形与中线同色。
+    /// Gap 内不画圆点或气泡。底部三角形与中线同色。
     public var xAxisCenterCrossLineStyle: LineStyle = .none
 
-    /// 中线是否开启，由 xAxisCenterCrossLineStyle 即时推导，供选点、吸附和 X 轴边界逻辑共用。
-    var hasCenterCrossLine: Bool {
-        if case .none = xAxisCenterCrossLineStyle { return false }
-        return true
-    }
     /// 左侧垂直轴线的线型、颜色与线宽。默认 .none，不绘制。
     public var leftAxisLineStyle:LineStyle = .none
     /// 右侧垂直轴线的线型、颜色与线宽。默认 .none，不绘制。
@@ -97,16 +92,6 @@ import UIKit
     public var bezierToLineMinDistance: CGFloat = 2
     /// 捏合缩放后的最小 X 轴跨度，时间图的单位为秒。默认 3600，设为 0 可关闭这一最小跨度限制。
     public var minimumXRange: CGFloat = 3600
-    /// 日期窗口模式。显式切换时设置固定跨度，拖动或缩放后可按实际 X 跨度自动更新。
-    public var dateMode:DateMode = .day
-    /// 当前可视窗口的左侧 X 值，时间图使用 Unix 秒。中线模式下可含数据边缘留白。
-    public var minX:CGFloat = 0
-    /// 当前可视窗口的右侧 X 值，时间图使用 Unix 秒。中线模式下可含数据边缘留白。
-    public var maxX:CGFloat = 0
-    /// 绘图区底部对应的数据 Y 值，按 yRangeType 更新。绘图坐标中它对应较大的屏幕 Y。
-    public var minY:CGFloat = 0
-    /// 绘图区顶部对应的数据 Y 值，按 yRangeType 更新。绘图坐标中它对应较小的屏幕 Y。
-    public var maxY:CGFloat = 0
     /// Y 轴范围策略。默认固定在 19 至 100，也可随全量或当前窗口的数据变化。
     public var yRangeType:YRangeType = .fixed(min: 19, max: 100)
     /// X 轴边界策略。默认根据数据首尾限制窗口，启用中线时允许额外的边界留白。
@@ -121,6 +106,29 @@ import UIKit
     public var doubleTapBehavior:DoubleTapBehavior = .none
     /// 中线吸附、双击缩放和日期模式切换共用的动画时长，单位为秒。设为 0 时立即更新。
     public var xRangeAnimationDuration: TimeInterval = 0.3
+
+    // MARK: - Visible Range State
+
+    /// 日期窗口模式。显式切换时设置固定跨度，拖动或缩放后可按实际 X 跨度自动更新。
+    public var dateMode:DateMode = .day
+    /// 当前可视窗口的左侧 X 值，时间图使用 Unix 秒。中线模式下可含数据边缘留白。
+    public var minX:CGFloat = 0
+    /// 当前可视窗口的右侧 X 值，时间图使用 Unix 秒。中线模式下可含数据边缘留白。
+    public var maxX:CGFloat = 0
+    /// 绘图区底部对应的数据 Y 值，按 yRangeType 更新。绘图坐标中它对应较大的屏幕 Y。
+    public var minY:CGFloat = 0
+    /// 绘图区顶部对应的数据 Y 值，按 yRangeType 更新。绘图坐标中它对应较小的屏幕 Y。
+    public var maxY:CGFloat = 0
+
+    // MARK: - Internal State
+
+    /// 当前模型窗口的采样缓存，供绘制数据准备使用。
+    private let samplingCache = LineChartSamplingCache()
+    /// 用户是否打开中线气泡。缩放、平移以及临时进入 Gap 时保留该状态。
+    private(set) var showsCenterTooltip = false
+
+    // MARK: - Initialization
+
     /// 创建空曲线及默认坐标轴和交互配置的模型。
     public override init() {
         super.init()
@@ -208,7 +216,8 @@ extension ChartModel {
         let selectedPoint = allowsCenterSelection
             ? nearestCenterPointIndex(in: source, within: indices).map { source[$0] }
             : nil
-        let selection = selectedPoint?.copyForDrawing(style: .selection, showsSelectionTooltip: false)
+        let style: ChartPointModel.Style = showsCenterTooltip ? .selectionPop : .selectionCircle
+        let selection = selectedPoint?.copyForDrawing(style: style)
         insertIfMissing(selectedPoint, into: &lineModel.pointsShouldDraw)
 
         // 中线模式下，绘制列表只保留当前候选点的标记。
@@ -217,7 +226,7 @@ extension ChartModel {
             if let selection, point === selectedPoint {
                 lineModel.pointsShouldDraw[index] = selection
             } else if point.style != .normal {
-                lineModel.pointsShouldDraw[index] = point.copyForDrawing(style: .normal, showsSelectionTooltip: false)
+                lineModel.pointsShouldDraw[index] = point.copyForDrawing(style: .normal)
             }
         }
     }
@@ -412,6 +421,12 @@ extension ChartModel {
 // MARK: - X Axis Bounds and Center Selection
 
 extension ChartModel {
+
+    /// 中线是否开启，由线型配置推导，供选点、吸附和 X 轴边界逻辑共用。
+    var hasCenterCrossLine: Bool {
+        if case .none = xAxisCenterCrossLineStyle { return false }
+        return true
+    }
 
     /// 将水平方向的相对位置换算为数据 X。未指定范围时使用当前窗口。
     /// fraction 为 0 或 1 时分别对应左右端点，可传入区间外的值来外推。
@@ -678,12 +693,17 @@ extension ChartModel {
 
 extension ChartModel {
 
+    /// 单击时切换中线气泡，下一帧将状态应用到当前选中绘制点。
+    func toggleCenterTooltip() {
+        showsCenterTooltip.toggle()
+    }
+
     /// 按数据 X 值在绘制点中找到最近的普通点，将选中样式写回原始点。
     func selectNearestPoint(to x: Double) {
         let point = nearestItem(in: lineModel.pointsShouldDraw, to: x)
             .flatMap { originalPoint(for: $0) }
         lineModel.points.first { $0.style != .normal }?.style = .normal
-        point?.style = .selection
+        point?.style = .selectionBox
     }
 
     /// 清除与当前绘制点对应的原始数据点上的高亮。
@@ -868,18 +888,41 @@ public class horizontalEmptyAreaModel{
     public enum Style:Equatable {
         /// 以曲线上的普通点处理，不单独绘制高亮。
         case normal
-        /// 绘制圆点时使用的半径、边框宽度和样式颜色，尺寸单位为点。
+        /// 只绘制圆点。半径和边框宽度以点为单位。
         case circle(radius:CGFloat,width:CGFloat,color:UIColor)
+        /// 绘制圆点和普通详情框。
+        case circleWithBox(radius: CGFloat, width: CGFloat, color: UIColor)
+        /// 绘制圆点和可超出图表的浮层气泡。
+        case circleWithPop(radius: CGFloat, width: CGFloat, color: UIColor)
 
-        /// 点击和中线选点共用的圆点样式，半径为 8 点、边框宽为 2 点，默认色为灰色。
-        static let selection: Self = .circle(radius: 8, width: 2, color: .gray)
-        /// 判断两种绘制样式是否同属普通点或圆点。圆点的半径、线宽和颜色不参与相等性比较。
+        private static let defaultCircle = (radius: CGFloat(8), width: CGFloat(2), color: UIColor.gray)
+        static let selectionCircle: Self = .circle(
+            radius: defaultCircle.radius, width: defaultCircle.width, color: defaultCircle.color
+        )
+        static let selectionBox: Self = .circleWithBox(
+            radius: defaultCircle.radius, width: defaultCircle.width, color: defaultCircle.color
+        )
+        static let selectionPop: Self = .circleWithPop(
+            radius: defaultCircle.radius, width: defaultCircle.width, color: defaultCircle.color
+        )
+
+        /// 三种高亮样式共用圆点参数，详情由各自的枚举成员决定。
+        var circleAppearance: (radius: CGFloat, width: CGFloat, color: UIColor)? {
+            switch self {
+            case .normal:
+                return nil
+            case let .circle(radius, width, color),
+                 let .circleWithBox(radius, width, color),
+                 let .circleWithPop(radius, width, color):
+                return (radius, width, color)
+            }
+        }
+
+        /// 按枚举成员比较。圆点的半径、线宽和颜色不参与比较。
         public static func == (lhs: Style, rhs: Style) -> Bool {
             switch (lhs, rhs) {
-            case (.normal, .normal):
-                return true
-                
-            case  (.circle, .circle):
+            case (.normal, .normal), (.circle, .circle),
+                 (.circleWithBox, .circleWithBox), (.circleWithPop, .circleWithPop):
                 return true
             default:
                 return false
@@ -902,9 +945,6 @@ public class horizontalEmptyAreaModel{
     public var canTouch:Bool = false
     /// 控制是否绘制高亮圆点及其样式。点击状态保存在原始点，中线状态保存在绘制点。
     public var style:Style = .normal
-    /// 是否显示选中详情和辅助虚线。圆点由 style 独立控制，所以中线模式可只显示圆点。
-    public var showsSelectionTooltip = true
-
     /// Gap 左边界的数据 X 值，普通数据点不使用。
     public var gapLeft:Double = 0
     /// Gap 右边界的数据 X 值，普通数据点不使用。
@@ -919,11 +959,9 @@ public class horizontalEmptyAreaModel{
     }
 
     /// 创建同坐标和详情配置的独立绘制副本。
-    /// - Parameters:
-    ///   - style: 副本的绘制样式。
-    ///   - showsSelectionTooltip: 副本是否显示详情及辅助虚线。
+    /// - Parameter style: 副本的绘制样式。
     /// - Returns: 新点对象，可用于改变本帧的高亮而保留原始点状态。
-    func copyForDrawing(style: Style, showsSelectionTooltip: Bool) -> ChartPointModel {
+    func copyForDrawing(style: Style) -> ChartPointModel {
         let point = ChartPointModel(x: x, y: y)
         point.dataType = dataType
         point.detailSize = detailSize
@@ -931,7 +969,6 @@ public class horizontalEmptyAreaModel{
         point.detailColor = detailColor
         point.canTouch = canTouch
         point.style = style
-        point.showsSelectionTooltip = showsSelectionTooltip
         point.gapLeft = gapLeft
         point.gapRight = gapRight
         return point

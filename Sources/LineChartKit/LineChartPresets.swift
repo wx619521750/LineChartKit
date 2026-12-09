@@ -23,7 +23,7 @@ import UIKit
 public extension ChartModel{
     /// 利用传入的原始点与图表类型创建预设模型。氡浓度预设的默认阈值为 75 和 150。
     @objc convenience init(points:[ChartPoint],type:XSChartType) {
-        self.init(points: points, type: type, minThreshold: 75, maxThreshold: 150)
+        self.init(points: points, type: type, minThreshold: 30, maxThreshold: 98)
     }
 
     /// 将 Objective-C 可用的点逐一转换为绘制模型，再应用对应图表预设。
