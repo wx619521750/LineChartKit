@@ -768,43 +768,76 @@ extension LineChartDrawer {
 
 extension LineChartDrawer {
 
-    /// 先绘制水平参考线，再裁剪到内容区绘制垂直参考线和中线。水平参考线的文字单独定位。
+    /// 在内容区绘制垂直参考线和中线，底轴下方另外绘制中线标记。
     func drawHVLine(ctx: CGContext) {
         for horizontalLine in chartModel.horizontalLines {
             drawHorizontalLine(horizontalLine, ctx: ctx)
         }
 
         ctx.saveGState()
-        defer { ctx.restoreGState() }
         let clipRect = chartContentRect
         ctx.clip(to: clipRect)
         for verticalLine in chartModel.verticalLines {
             drawVerticalLine(verticalLine, ctx: ctx)
         }
+        ctx.restoreGState()
         drawCenterCrossLine(in: clipRect, ctx: ctx)
     }
 
-    /// 在内容区中央绘制垂直中线，底部绘制同色、尖端朝上的实心等边三角形。
+    /// 在内容区中央绘制垂直中线，圆角三角形的顶部贴在底轴下沿。
     private func drawCenterCrossLine(in contentRect: CGRect, ctx: CGContext) {
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
         guard contentRect.width > 0, contentRect.height > 0,
               let color = configureLineStyle(chartModel.xAxisCenterCrossLineStyle, ctx: ctx) else { return }
 
         let centerX = contentRect.midX
-        let bottom = contentRect.maxY
+        let desiredRadius = lineWidth(for: chartModel.xAxisCenterCrossLineStyle) * 0.5
+        ctx.saveGState()
+        ctx.clip(to: contentRect)
         ctx.move(to: CGPoint(x: centerX, y: contentRect.minY))
-        ctx.addLine(to: CGPoint(x: centerX, y: bottom))
+        ctx.addLine(to: CGPoint(x: centerX, y: contentRect.maxY))
         ctx.strokePath()
+        ctx.restoreGState()
 
-        // 等边三角形的高为半边长乘以 √3，小绘图区内等比缩小。
+        let axisBottom = contentRect.maxY + lineWidth(for: chartModel.bottomAxisLineStyle) * 0.5
+        let availableHeight = layer.bounds.height - axisBottom
+        guard availableHeight > 0 else { return }
+
+        // 圆角最大为等边三角形的内切圆半径，高度不足时按可用空间缩小。
         let heightRatio = CGFloat(3).squareRoot()
-        let halfWidth = min(5, contentRect.width * 0.5, contentRect.height / heightRatio)
+        let maxHeight = min(availableHeight + desiredRadius, availableHeight * 1.5)
+        let halfWidth = min(5, contentRect.width * 0.5, contentRect.height / heightRatio, maxHeight / heightRatio)
         let height = halfWidth * heightRatio
+        let radius = min(desiredRadius, height / 3)
+        // 60° 顶角圆角的最高点比尖角低一个半径。
+        let tip = CGPoint(x: centerX, y: axisBottom - radius)
+        let bottom = tip.y + height
+        let left = CGPoint(x: centerX - halfWidth, y: bottom)
+        let right = CGPoint(x: centerX + halfWidth, y: bottom)
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: centerX, y: bottom))
+        if radius > 0 {
+            path.addArc(tangent1End: left, tangent2End: tip, radius: radius)
+            path.addArc(tangent1End: tip, tangent2End: right, radius: radius)
+            path.addArc(tangent1End: right, tangent2End: left, radius: radius)
+        } else {
+            path.addLine(to: left)
+            path.addLine(to: tip)
+            path.addLine(to: right)
+        }
+        path.closeSubpath()
         ctx.setFillColor(color.cgColor)
-        ctx.move(to: CGPoint(x: centerX, y: bottom - height))
-        ctx.addLine(to: CGPoint(x: centerX + halfWidth, y: bottom))
-        ctx.addLine(to: CGPoint(x: centerX - halfWidth, y: bottom))
-        ctx.closePath()
+        ctx.addPath(path)
         ctx.fillPath()
+    }
+
+    /// 取轴线或参考线的线宽。隐藏的线没有描边宽度。
+    private func lineWidth(for style: LineStyle) -> CGFloat {
+        switch style {
+        case .line(let width, _), .dashLine(let width, _, _): return width
+        case .none: return 0
+        }
     }
 
     /// 将水平参考线的 Y 值换算为屏幕坐标，绘制线条；线条样式可见时再按配置处理标签。
