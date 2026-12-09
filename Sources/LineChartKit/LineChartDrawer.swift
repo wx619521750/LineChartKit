@@ -9,7 +9,8 @@ import UIKit
 
 class LineChartDrawer {
     /// 中线气泡在图表外也可显示，绘制器只返回箭头落点和富文本。
-    typealias CenterTooltip = (tip: CGPoint, text: XYAttrModel)
+    typealias SelectionText = (x: NSAttributedString, y: NSAttributedString)
+    typealias CenterTooltip = (tip: CGPoint, text: SelectionText)
 
     /// 本轮绘制使用的图表模型，由 draw 更新。各绘制步骤从这里取样式、坐标范围与处理好的数据。
     var chartModel = ChartModel()
@@ -961,7 +962,7 @@ extension LineChartDrawer {
         guard let item = chartModel.markedPointToDraw else { return nil }
         let point = ptPointFromPoint(point: CGPoint(x: item.x, y: item.y))
         guard isInsideChartContent(point) else { return nil }
-        return drawSelectedPoint(item, at: point, dataY: item.y, style: item.style, ctx: ctx)
+        return drawSelectedPoint(item, at: point, dataX: item.x, dataY: item.y, style: item.style, ctx: ctx)
     }
 
     /// 在实际曲线交点绘制圆点，并读取用户打开的详情。Gap 内不返回气泡内容。
@@ -980,14 +981,15 @@ extension LineChartDrawer {
         let dataY = chartModel.minY + yFraction * (chartModel.maxY - chartModel.minY)
         let item = chartModel.markedPointToDraw
         return drawSelectedPoint(
-            item, at: CGPoint(x: rect.midX, y: y), dataY: dataY,
+            item, at: CGPoint(x: rect.midX, y: y), dataX: centerX, dataY: dataY,
             style: item?.style ?? .selectionCircle, ctx: ctx
         )
     }
 
     /// 选中点样式统一决定圆点、普通详情框和浮层气泡的绘制方式。
     private func drawSelectedPoint(
-        _ item: ChartPointModel?, at point: CGPoint, dataY: Double, style: ChartPointModel.Style, ctx: CGContext
+        _ item: ChartPointModel?, at point: CGPoint, dataX: Double, dataY: Double,
+        style: ChartPointModel.Style, ctx: CGContext
     ) -> CenterTooltip? {
         guard let appearance = style.circleAppearance else { return nil }
         let showsBox = style == .selectionBox
@@ -1007,10 +1009,10 @@ extension LineChartDrawer {
             return nil
         case .circleWithPop:
             let valueColor = chartModel.verticalColorRnages
-                .first { $0.top > item.y && $0.bottom <= item.y }?.topColor ?? .label
+                .first { $0.top > dataY && $0.bottom <= dataY }?.topColor ?? .label
             return (
                 tip: CGPoint(x: point.x, y: point.y - appearance.radius - 4),
-                text: dataTooltipText(item, color: valueColor, timeColor: .secondaryLabel)
+                text: dataTooltipText(x: dataX, y: dataY, font: item.detailFont, color: valueColor, timeColor: .secondaryLabel)
             )
         case .normal, .circle:
             return nil
@@ -1097,45 +1099,68 @@ extension LineChartDrawer {
 
     /// 优先读取代理格式化的 X、Y 富文本，其次生成默认详情。按文字调整 detailSize 后重新定位并绘制背景及文字。
     private func drawDataTooltip(item: ChartPointModel, ctx: CGContext) {
-        let text = dataTooltipText(item, color: item.detailColor, timeColor: item.detailColor)
-        item.detailSize = deteminItemDetaiFrameSize(strs: [text.yAttr, text.xAttr])
+        let text = dataTooltipText(
+            x: item.x, y: item.y, font: item.detailFont, color: item.detailColor, timeColor: item.detailColor
+        )
+        item.detailSize = deteminItemDetaiFrameSize(strs: [text.y, text.x])
         let detailPoint = deteminItemDetailCenter(item: item)
         drawTooltip(ctx: ctx, center: detailPoint, size: item.detailSize)
         drawDataTooltipText(text, center: detailPoint, ctx: ctx)
     }
 
     /// 普通详情和中线气泡共用富文本代理，分别提供合适的默认前景色。
-    private func dataTooltipText(_ item: ChartPointModel, color: UIColor, timeColor: UIColor) -> XYAttrModel {
-        if let text = chartView.delegate?.lineChartViewTapedItemFormatStrs?(
-            chartView: chartView, x: item.x, y: item.y, color: color, font: item.detailFont
+    private func dataTooltipText(x: Double, y: Double, font: UIFont, color: UIColor, timeColor: UIColor) -> SelectionText {
+        if let detail = chartView.delegate?.lineChartViewSelectionDetailText?(
+            chartView: chartView, x: x, y: y, color: color, font: font
         ) {
-            return text
+            return (detail.xText, selectionValueText(detail, color: color, font: font))
         }
-        return XYAttrModel(
-            xAttr: NSAttributedString(
-                string: LineChartDateFormatter.string(from: item.x, format: "yyyy/MM/dd HH:mm"),
-                attributes: [.font: item.detailFont, .foregroundColor: timeColor]
+        return (
+            x: NSAttributedString(
+                string: LineChartDateFormatter.string(from: x, format: "yyyy/MM/dd HH:mm"),
+                attributes: [.font: font, .foregroundColor: timeColor]
             ),
-            yAttr: NSAttributedString(
-                string: String(format: "%.1f", item.y),
-                attributes: [.font: item.detailFont, .foregroundColor: color]
+            y: NSAttributedString(
+                string: String(format: "%.1f", y),
+                attributes: [.font: font, .foregroundColor: color]
             )
         )
     }
 
+    /// 把外部提供的图标拼到数值富文本前，图片找不到时直接使用数值文字。
+    private func selectionValueText(_ detail: ChartSelectionDetail, color: UIColor, font: UIFont) -> NSAttributedString {
+        guard let imageName = detail.imageName, !imageName.isEmpty,
+              let image = UIImage(named: imageName) ?? UIImage(systemName: imageName)?.withTintColor(
+                color, renderingMode: .alwaysOriginal
+              ),
+              image.size.width > 0, image.size.height > 0 else { return detail.yText }
+
+        let attachment = NSTextAttachment()
+        attachment.image = image
+        let scale = font.lineHeight / max(image.size.width, image.size.height)
+        let height = image.size.height * scale
+        attachment.bounds = CGRect(
+            x: 0, y: (font.capHeight - height) * 0.5, width: image.size.width * scale, height: height
+        )
+        let value = NSMutableAttributedString(attachment: attachment)
+        value.append(NSAttributedString(string: " ", attributes: [.font: font]))
+        value.append(detail.yText)
+        return value
+    }
+
     /// 在详情框中垂直排列两段富文本，Y 值在上、X 值在下，整体以 center 为中心。
-    private func drawDataTooltipText(_ text: XYAttrModel, center: CGPoint, ctx: CGContext) {
-        let contentHeight = text.yAttr.size().height + text.xAttr.size().height
+    private func drawDataTooltipText(_ text: SelectionText, center: CGPoint, ctx: CGContext) {
+        let contentHeight = text.y.size().height + text.x.size().height
         let contentTop = center.y - contentHeight * 0.5
         UIGraphicsPushContext(ctx)
         _ = drawText(
-            text.yAttr,
-            point: CGPoint(x: center.x, y: contentTop + text.yAttr.size().height * 0.5),
+            text.y,
+            point: CGPoint(x: center.x, y: contentTop + text.y.size().height * 0.5),
             anchor: .center
         )
         _ = drawText(
-            text.xAttr,
-            point: CGPoint(x: center.x, y: contentTop + text.yAttr.size().height + text.xAttr.size().height * 0.5),
+            text.x,
+            point: CGPoint(x: center.x, y: contentTop + text.y.size().height + text.x.size().height * 0.5),
             anchor: .center
         )
         UIGraphicsPopContext()

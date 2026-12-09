@@ -754,19 +754,25 @@ extension ChartModel {
     }
 }
 
-/// 点击详情格式化代理返回的 X、Y 两行富文本。
-@objcMembers public class XYAttrModel:NSObject{
-    /// 详情框的 X 值文字，时间图通常用来显示时间。
-    public var xAttr:NSAttributedString
-    /// 详情框的 Y 值文字，通常包含数据值与单位。
-    public var yAttr:NSAttributedString
-    /// 创建点击详情的两行文字。
+/// 选中详情的文字和可选图标，供普通详情框和中线气泡使用。
+@objcMembers public final class ChartSelectionDetail: NSObject {
+    /// X 值富文本，时间图通常显示时间。
+    public let xText: NSAttributedString
+    /// Y 值富文本，通常包含数据值与单位。
+    public let yText: NSAttributedString
+    /// 数值前的图标名称，支持主工程的图片资源和 SF Symbol。
+    public let imageName: String?
+
+    /// 创建选中详情，未提供图片名时只显示文字。
     /// - Parameters:
-    ///   - xAttr: X 值文字。
-    ///   - yAttr: Y 值文字。
-    public init(xAttr: NSAttributedString, yAttr: NSAttributedString) {
-        self.yAttr = yAttr
-        self.xAttr = xAttr
+    ///   - xText: X 值富文本。
+    ///   - yText: Y 值富文本。
+    ///   - imageName: 可选的图标名称。
+    public init(xText: NSAttributedString, yText: NSAttributedString, imageName: String? = nil) {
+        self.xText = xText
+        self.yText = yText
+        self.imageName = imageName
+        super.init()
     }
 }
 

@@ -34,15 +34,17 @@ import UIKit
     /// 按给定窗口的起止 X 值生成日期刻度及日期模板。未实现或返回 nil 时使用默认刻度。
     @objc optional func lineChartViewDateAdaptStamps(chartView:LineChartView,minX:Double,maxX:Double)->DateAdaptStampsModel?
 
-    /// 为普通数据点的点击详情返回 X、Y 两行富文本。
+    /// 为普通详情框和中线气泡提供 X、Y 富文本及可选图标。
     /// - Parameters:
     ///   - chartView: 请求格式化的图表。
-    ///   - x: 数据点 X 值，时间图中为 Unix 秒。
-    ///   - y: 数据点原始 Y 值。
+    ///   - x: 普通模式的选中点或中线模式的曲线交点的 X 值，时间图中为 Unix 秒。
+    ///   - y: 普通模式的选中点或中线模式的曲线交点的 Y 值。
     ///   - color: 详情的默认文字颜色。
     ///   - font: 详情的默认字体。
-    /// - Returns: 详情框的两行富文本。
-    @objc optional func lineChartViewTapedItemFormatStrs(chartView:LineChartView,x:Double,y:Double,color:UIColor,font:UIFont)->XYAttrModel
+    /// - Returns: 选中详情。代理未实现时使用默认文字。
+    @objc optional func lineChartViewSelectionDetailText(
+        chartView: LineChartView, x: Double, y: Double, color: UIColor, font: UIFont
+    ) -> ChartSelectionDetail
 
 }
 
@@ -689,13 +691,13 @@ private final class CenterChartTooltipView: UIView {
     required init?(coder: NSCoder) { nil }
 
     /// 将气泡整体放在箭头落点上方。横向有空间时让气泡留在图表内，箭头仍指向圆点。
-    func show(text: XYAttrModel, tip: CGPoint, in chartBounds: CGRect) {
+    func show(text: LineChartDrawer.SelectionText, tip: CGPoint, in chartBounds: CGRect) {
         let horizontalPadding: CGFloat = 12
         let verticalPadding: CGFloat = 8
         let spacing: CGFloat = 16
         let arrowHeight: CGFloat = 8
-        let valueSize = text.yAttr.size()
-        let timeSize = text.xAttr.size()
+        let valueSize = text.y.size()
+        let timeSize = text.x.size()
         let width = ceil(valueSize.width + timeSize.width + horizontalPadding * 2 + spacing)
         let bodyHeight = ceil(max(valueSize.height, timeSize.height) + verticalPadding * 2)
         let preferredX = tip.x - width * 0.5
@@ -711,8 +713,8 @@ private final class CenterChartTooltipView: UIView {
         background.path = shape
         background.shadowPath = shape
         background.fillColor = UIColor.systemBackground.resolvedColor(with: traitCollection).cgColor
-        valueLabel.attributedText = text.yAttr
-        timeLabel.attributedText = text.xAttr
+        valueLabel.attributedText = text.y
+        timeLabel.attributedText = text.x
         valueLabel.frame = CGRect(
             x: horizontalPadding, y: (bodyHeight - valueSize.height) * 0.5,
             width: ceil(valueSize.width), height: ceil(valueSize.height)
@@ -721,7 +723,10 @@ private final class CenterChartTooltipView: UIView {
             x: width - horizontalPadding - ceil(timeSize.width), y: (bodyHeight - timeSize.height) * 0.5,
             width: ceil(timeSize.width), height: ceil(timeSize.height)
         )
-        accessibilityLabel = [text.yAttr.string, text.xAttr.string].joined(separator: ", ")
+        accessibilityLabel = [
+            text.y.string.replacingOccurrences(of: "\u{FFFC}", with: "").trimmingCharacters(in: .whitespaces),
+            text.x.string
+        ].joined(separator: ", ")
         isHidden = false
         CATransaction.commit()
     }
