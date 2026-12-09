@@ -63,8 +63,6 @@ import UIKit
     private var lastReportedState: (minX: CGFloat, maxX: CGFloat, minY: CGFloat, maxY: CGFloat, mode: DateMode)?
     /// 首次使用时绑定当前视图的绘制器。绘制与详情框位置计算共用该实例。
     private lazy var drawer = LineChartDrawer(chartView: self)
-    /// 中线气泡使用独立浮层，首次显示时创建。
-    private var centerTooltipView: CenterChartTooltipView?
     /// 图表配置和数据。替换模型时重新处理数据，原地修改数据后可调用 reloadData。
     public var chartModel = ChartModel(){
         didSet{
@@ -120,7 +118,7 @@ import UIKit
     public override func draw(_ layer: CALayer, in ctx: CGContext) {
         super.draw(layer, in: ctx)
         dealModels()
-        updateCenterTooltip(drawer.draw(layer: layer, ctx: ctx, chartModel: chartModel))
+        drawer.draw(layer: layer, ctx: ctx, chartModel: chartModel)
     }
 
     /// 保留 UIView 的矩形绘制入口，图表内容由图层绘制回调准备并渲染。
@@ -367,20 +365,6 @@ extension LineChartView {
             width: item.detailSize.width,
             height: item.detailSize.height
         )
-    }
-
-    /// 将绘制器返回的当帧内容显示在不拦截手势的浮层中。
-    private func updateCenterTooltip(_ content: LineChartDrawer.CenterTooltip?) {
-        guard let content else {
-            centerTooltipView?.isHidden = true
-            return
-        }
-        let tooltip = centerTooltipView ?? CenterChartTooltipView()
-        if centerTooltipView == nil {
-            centerTooltipView = tooltip
-            addSubview(tooltip)
-        }
-        tooltip.show(text: content.text, tip: content.tip, in: bounds)
     }
 
 }
@@ -665,92 +649,4 @@ extension LineChartView {
     }
 
 
-}
-
-/// 承载可越出图表顶部的中线详情，左侧显示数值，右侧显示时间。
-private final class CenterChartTooltipView: UIView {
-    private let background = CAShapeLayer()
-    private let valueLabel = UILabel()
-    private let timeLabel = UILabel()
-
-    init() {
-        super.init(frame: .zero)
-        isUserInteractionEnabled = false
-        isAccessibilityElement = true
-        background.shadowColor = UIColor.black.cgColor
-        background.shadowOpacity = 0.16
-        background.shadowRadius = 8
-        background.shadowOffset = CGSize(width: 0, height: 4)
-        layer.addSublayer(background)
-        valueLabel.numberOfLines = 0
-        timeLabel.numberOfLines = 0
-        addSubview(valueLabel)
-        addSubview(timeLabel)
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    /// 将气泡整体放在箭头落点上方。横向有空间时让气泡留在图表内，箭头仍指向圆点。
-    func show(text: LineChartDrawer.SelectionText, tip: CGPoint, in chartBounds: CGRect) {
-        let horizontalPadding: CGFloat = 12
-        let verticalPadding: CGFloat = 8
-        let spacing: CGFloat = 16
-        let arrowHeight: CGFloat = 8
-        let valueSize = text.y.size()
-        let timeSize = text.x.size()
-        let width = ceil(valueSize.width + timeSize.width + horizontalPadding * 2 + spacing)
-        let bodyHeight = ceil(max(valueSize.height, timeSize.height) + verticalPadding * 2)
-        let preferredX = tip.x - width * 0.5
-        let x = width <= chartBounds.width
-            ? min(max(preferredX, chartBounds.minX), chartBounds.maxX - width)
-            : preferredX
-
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        frame = CGRect(x: x, y: tip.y - bodyHeight - arrowHeight, width: width, height: bodyHeight + arrowHeight)
-        background.frame = bounds
-        let shape = bubblePath(bodyHeight: bodyHeight, tipX: tip.x - x)
-        background.path = shape
-        background.shadowPath = shape
-        background.fillColor = UIColor.systemBackground.resolvedColor(with: traitCollection).cgColor
-        valueLabel.attributedText = text.y
-        timeLabel.attributedText = text.x
-        valueLabel.frame = CGRect(
-            x: horizontalPadding, y: (bodyHeight - valueSize.height) * 0.5,
-            width: ceil(valueSize.width), height: ceil(valueSize.height)
-        )
-        timeLabel.frame = CGRect(
-            x: width - horizontalPadding - ceil(timeSize.width), y: (bodyHeight - timeSize.height) * 0.5,
-            width: ceil(timeSize.width), height: ceil(timeSize.height)
-        )
-        accessibilityLabel = [
-            text.y.string.replacingOccurrences(of: "\u{FFFC}", with: "").trimmingCharacters(in: .whitespaces),
-            text.x.string
-        ].joined(separator: ", ")
-        isHidden = false
-        CATransaction.commit()
-    }
-
-    /// 使用一条轮廓绘制圆角背景和下方箭头，阴影沿同一轮廓绘制。
-    private func bubblePath(bodyHeight: CGFloat, tipX: CGFloat) -> CGPath {
-        let right = bounds.width
-        let radius = min(10, bodyHeight * 0.5)
-        let arrowHalfWidth: CGFloat = 6
-        let arrowCenter = min(max(tipX, radius + arrowHalfWidth), right - radius - arrowHalfWidth)
-        let path = CGMutablePath()
-        path.move(to: CGPoint(x: radius, y: 0))
-        path.addLine(to: CGPoint(x: right - radius, y: 0))
-        path.addQuadCurve(to: CGPoint(x: right, y: radius), control: CGPoint(x: right, y: 0))
-        path.addLine(to: CGPoint(x: right, y: bodyHeight - radius))
-        path.addQuadCurve(to: CGPoint(x: right - radius, y: bodyHeight), control: CGPoint(x: right, y: bodyHeight))
-        path.addLine(to: CGPoint(x: arrowCenter + arrowHalfWidth, y: bodyHeight))
-        path.addLine(to: CGPoint(x: tipX, y: bounds.height))
-        path.addLine(to: CGPoint(x: arrowCenter - arrowHalfWidth, y: bodyHeight))
-        path.addLine(to: CGPoint(x: radius, y: bodyHeight))
-        path.addQuadCurve(to: CGPoint(x: 0, y: bodyHeight - radius), control: CGPoint(x: 0, y: bodyHeight))
-        path.addLine(to: CGPoint(x: 0, y: radius))
-        path.addQuadCurve(to: CGPoint(x: radius, y: 0), control: .zero)
-        path.closeSubpath()
-        return path
-    }
 }

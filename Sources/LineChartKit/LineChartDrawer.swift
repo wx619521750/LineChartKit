@@ -8,9 +8,10 @@
 import UIKit
 
 class LineChartDrawer {
-    /// 中线气泡在图表外也可显示，绘制器只返回箭头落点和富文本。
-    typealias SelectionText = (x: NSAttributedString, y: NSAttributedString)
-    typealias CenterTooltip = (tip: CGPoint, text: SelectionText)
+    private typealias SelectionText = (x: NSAttributedString, y: NSAttributedString)
+
+    /// 气泡的绘制结果放在独立画布上，使它能越出图表边界。
+    private var centerTooltipView: UIView?
 
     /// 本轮绘制使用的图表模型，由 draw 更新。各绘制步骤从这里取样式、坐标范围与处理好的数据。
     var chartModel = ChartModel()
@@ -32,7 +33,7 @@ class LineChartDrawer {
         layer: CALayer,
         ctx: CGContext,
         chartModel: ChartModel
-    ) -> CenterTooltip? {
+    ) {
         self.chartModel = chartModel
         self.layer = layer
         drawAxis(ctx: ctx)
@@ -45,7 +46,7 @@ class LineChartDrawer {
         drawAxisDataMaxMinLable(ctx: ctx)
         drawAxisDataAverageLabel(ctx: ctx)
         drawHVLine(ctx: ctx)
-        return drawSelection(on: linePath, ctx: ctx)
+        drawSelection(on: linePath, ctx: ctx)
     }
 }
 
@@ -953,34 +954,36 @@ extension LineChartDrawer {
 extension LineChartDrawer {
 
     /// 中线模式在曲线路径交点画圆。普通模式从绘制列表取高亮点，按配置显示圆点和详情。
-    private func drawSelection(on linePath: CGPath?, ctx: CGContext) -> CenterTooltip? {
+    private func drawSelection(on linePath: CGPath?, ctx: CGContext) {
+        centerTooltipView?.isHidden = true
         if chartModel.hasCenterCrossLine {
-            guard let linePath else { return nil }
-            return drawCenterIntersection(on: linePath, ctx: ctx)
+            guard let linePath else { return }
+            drawCenterIntersection(on: linePath, ctx: ctx)
+            return
         }
 
-        guard let item = chartModel.markedPointToDraw else { return nil }
+        guard let item = chartModel.markedPointToDraw else { return }
         let point = ptPointFromPoint(point: CGPoint(x: item.x, y: item.y))
-        guard isInsideChartContent(point) else { return nil }
-        return drawSelectedPoint(item, at: point, dataX: item.x, dataY: item.y, style: item.style, ctx: ctx)
+        guard isInsideChartContent(point) else { return }
+        drawSelectedPoint(item, at: point, dataX: item.x, dataY: item.y, style: item.style, ctx: ctx)
     }
 
-    /// 在实际曲线交点绘制圆点，并读取用户打开的详情。Gap 内不返回气泡内容。
-    private func drawCenterIntersection(on linePath: CGPath, ctx: CGContext) -> CenterTooltip? {
+    /// 在实际曲线交点绘制圆点，并读取用户打开的详情。Gap 内隐藏圆点和气泡。
+    private func drawCenterIntersection(on linePath: CGPath, ctx: CGContext) {
         let rect = chartContentRect
-        guard rect.size.width > 0, rect.size.height > 0 else { return nil }
+        guard rect.size.width > 0, rect.size.height > 0 else { return }
 
         let centerX = chartModel.dataX(atHorizontalFraction: 0.5)
         if case .distance = chartModel.gapStyle,
            chartModel.lineModel.emptyAreas.contains(where: { $0.left < centerX && centerX < $0.right }) {
-            return nil
+            return
         }
 
-        guard let y = linePath.intersectionY(atX: rect.midX, within: rect.minY...rect.maxY) else { return nil }
+        guard let y = linePath.intersectionY(atX: rect.midX, within: rect.minY...rect.maxY) else { return }
         let yFraction = (rect.maxY - y) / rect.height
         let dataY = chartModel.minY + yFraction * (chartModel.maxY - chartModel.minY)
         let item = chartModel.markedPointToDraw
-        return drawSelectedPoint(
+        drawSelectedPoint(
             item, at: CGPoint(x: rect.midX, y: y), dataX: centerX, dataY: dataY,
             style: item?.style ?? .selectionCircle, ctx: ctx
         )
@@ -990,32 +993,36 @@ extension LineChartDrawer {
     private func drawSelectedPoint(
         _ item: ChartPointModel?, at point: CGPoint, dataX: Double, dataY: Double,
         style: ChartPointModel.Style, ctx: CGContext
-    ) -> CenterTooltip? {
-        guard let appearance = style.circleAppearance else { return nil }
+    ) {
+        guard let appearance = style.circleAppearance else { return }
         let showsBox = style == .selectionBox
         if let item, item.dataType == .gap {
             if showsBox { drawGapTooltip(item: item, ctx: ctx) }
-            return nil
+            return
         }
 
         drawSelectedDataIndicator(
             point: point, dataY: dataY, radius: appearance.radius, width: appearance.width,
             defaultColor: appearance.color, showsGuide: showsBox, ctx: ctx
         )
-        guard let item else { return nil }
+        guard let item else { return }
         switch style {
         case .circleWithBox:
             drawDataTooltip(item: item, ctx: ctx)
-            return nil
         case .circleWithPop:
+            let lightStyle = UITraitCollection(userInterfaceStyle: .light)
             let valueColor = chartModel.verticalColorRnages
-                .first { $0.top > dataY && $0.bottom <= dataY }?.topColor ?? .label
-            return (
-                tip: CGPoint(x: point.x, y: point.y - appearance.radius - 4),
-                text: dataTooltipText(x: dataX, y: dataY, font: item.detailFont, color: valueColor, timeColor: .secondaryLabel)
+                .first { $0.top > dataY && $0.bottom <= dataY }?.topColor ?? UIColor.label.resolvedColor(with: lightStyle)
+            let detail = selectionDetail(
+                x: dataX, y: dataY, font: item.detailFont, color: valueColor,
+                timeColor: UIColor.secondaryLabel.resolvedColor(with: lightStyle)
+            )
+            drawCenterTooltip(
+                detail, at: CGPoint(x: point.x, y: point.y - appearance.radius - 4),
+                font: item.detailFont, color: valueColor
             )
         case .normal, .circle:
-            return nil
+            return
         }
     }
 
@@ -1099,9 +1106,10 @@ extension LineChartDrawer {
 
     /// 优先读取代理格式化的 X、Y 富文本，其次生成默认详情。按文字调整 detailSize 后重新定位并绘制背景及文字。
     private func drawDataTooltip(item: ChartPointModel, ctx: CGContext) {
-        let text = dataTooltipText(
+        let detail = selectionDetail(
             x: item.x, y: item.y, font: item.detailFont, color: item.detailColor, timeColor: item.detailColor
         )
+        let text: SelectionText = (detail.xText, selectionValueText(detail, color: item.detailColor, font: item.detailFont))
         item.detailSize = deteminItemDetaiFrameSize(strs: [text.y, text.x])
         let detailPoint = deteminItemDetailCenter(item: item)
         drawTooltip(ctx: ctx, center: detailPoint, size: item.detailSize)
@@ -1109,43 +1117,148 @@ extension LineChartDrawer {
     }
 
     /// 普通详情和中线气泡共用富文本代理，分别提供合适的默认前景色。
-    private func dataTooltipText(x: Double, y: Double, font: UIFont, color: UIColor, timeColor: UIColor) -> SelectionText {
+    private func selectionDetail(x: Double, y: Double, font: UIFont, color: UIColor, timeColor: UIColor) -> ChartSelectionDetail {
         if let detail = chartView.delegate?.lineChartViewSelectionDetailText?(
             chartView: chartView, x: x, y: y, color: color, font: font
         ) {
-            return (detail.xText, selectionValueText(detail, color: color, font: font))
+            return detail
         }
-        return (
-            x: NSAttributedString(
+        return ChartSelectionDetail(
+            xText: NSAttributedString(
                 string: LineChartDateFormatter.string(from: x, format: "yyyy/MM/dd HH:mm"),
                 attributes: [.font: font, .foregroundColor: timeColor]
             ),
-            y: NSAttributedString(
+            yText: NSAttributedString(
                 string: String(format: "%.1f", y),
                 attributes: [.font: font, .foregroundColor: color]
             )
         )
     }
 
-    /// 把外部提供的图标拼到数值富文本前，图片找不到时直接使用数值文字。
-    private func selectionValueText(_ detail: ChartSelectionDetail, color: UIColor, font: UIFont) -> NSAttributedString {
-        guard let imageName = detail.imageName, !imageName.isEmpty,
+    /// 优先使用工程内的图片资源，其次读取带默认前景色的 SF Symbol。
+    private func selectionImage(named imageName: String?, color: UIColor) -> UIImage? {
+        guard let imageName, !imageName.isEmpty,
               let image = UIImage(named: imageName) ?? UIImage(systemName: imageName)?.withTintColor(
                 color, renderingMode: .alwaysOriginal
               ),
-              image.size.width > 0, image.size.height > 0 else { return detail.yText }
+              image.size.width > 0, image.size.height > 0 else { return nil }
+        return image
+    }
 
+    /// 普通详情框仍将图标放在富文本内，按数值字体的字高限制附件尺寸。
+    private func selectionValueText(_ detail: ChartSelectionDetail, color: UIColor, font: UIFont) -> NSAttributedString {
+        guard let image = selectionImage(named: detail.imageName, color: color) else { return detail.yText }
+
+        let attributes = detail.yText.length > 0 ? detail.yText.attributes(at: 0, effectiveRange: nil) : [:]
+        let valueFont = attributes[.font] as? UIFont ?? font
         let attachment = NSTextAttachment()
         attachment.image = image
-        let scale = font.lineHeight / max(image.size.width, image.size.height)
+        let scale = valueFont.capHeight / max(image.size.width, image.size.height)
         let height = image.size.height * scale
         attachment.bounds = CGRect(
-            x: 0, y: (font.capHeight - height) * 0.5, width: image.size.width * scale, height: height
+            x: 0, y: (valueFont.capHeight - height) * 0.5, width: image.size.width * scale, height: height
         )
         let value = NSMutableAttributedString(attachment: attachment)
-        value.append(NSAttributedString(string: " ", attributes: [.font: font]))
+        value.append(NSAttributedString(string: " "))
+        let prefix = NSRange(location: 0, length: value.length)
+        value.addAttribute(.font, value: valueFont, range: prefix)
+        for key in [NSAttributedString.Key.paragraphStyle, .baselineOffset] {
+            if let attribute = attributes[key] { value.addAttribute(key, value: attribute, range: prefix) }
+        }
         value.append(detail.yText)
         return value
+    }
+
+    /// 在透明画布上一次画完中线气泡的阴影、轮廓、图标和富文本。画布向外留出阴影空间。
+    private func drawCenterTooltip(_ detail: ChartSelectionDetail, at tip: CGPoint, font: UIFont, color: UIColor) {
+        let horizontalPadding: CGFloat = 12
+        let verticalPadding: CGFloat = 8
+        let columnSpacing: CGFloat = 16
+        let arrowHeight: CGFloat = 8
+        let shadowPadding: CGFloat = 20
+        let valueSize = detail.yText.size()
+        let timeSize = detail.xText.size()
+
+        let image = selectionImage(named: detail.imageName, color: color)
+        let attributes = detail.yText.length > 0 ? detail.yText.attributes(at: 0, effectiveRange: nil) : [:]
+        let valueFont = attributes[.font] as? UIFont ?? font
+        let iconSpacing: CGFloat = image == nil ? 0 : 4
+        let imageSize = image.map {
+            let scale = valueFont.capHeight / max($0.size.width, $0.size.height)
+            return CGSize(width: $0.size.width * scale, height: $0.size.height * scale)
+        } ?? .zero
+
+        let width = ceil(valueSize.width + timeSize.width + imageSize.width + iconSpacing + horizontalPadding * 2 + columnSpacing)
+        let height = ceil(max(valueSize.height, timeSize.height, imageSize.height) + verticalPadding * 2)
+        let preferredX = tip.x - width * 0.5
+        let x = width <= layer.bounds.width
+            ? min(max(preferredX, layer.bounds.minX), layer.bounds.maxX - width)
+            : preferredX
+        let bubbleFrame = CGRect(x: x, y: tip.y - height - arrowHeight, width: width, height: height + arrowHeight)
+        let canvasFrame = bubbleFrame.insetBy(dx: -shadowPadding, dy: -shadowPadding)
+
+        let format = UIGraphicsImageRendererFormat()
+        let displayScale = chartView.traitCollection.displayScale
+        if displayScale > 0 { format.scale = displayScale }
+        let contents = UIGraphicsImageRenderer(size: canvasFrame.size, format: format).image { renderer in
+            let ctx = renderer.cgContext
+            ctx.translateBy(x: shadowPadding, y: shadowPadding)
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: 0), blur: 16, color: UIColor.black.withAlphaComponent(0.24).cgColor)
+            ctx.setFillColor(UIColor.white.cgColor)
+            ctx.addPath(centerTooltipPath(bodySize: CGSize(width: width, height: height), tip: CGPoint(x: tip.x - x, y: bubbleFrame.height)))
+            ctx.fillPath()
+            ctx.restoreGState()
+
+            let valueY = (height - valueSize.height) * 0.5
+            if let image {
+                let baselineOffset = attributes[.baselineOffset] as? CGFloat ?? 0
+                let iconY = valueY + valueFont.ascender - baselineOffset - (valueFont.capHeight + imageSize.height) * 0.5
+                image.draw(in: CGRect(x: horizontalPadding, y: iconY, width: imageSize.width, height: imageSize.height))
+            }
+            detail.yText.draw(at: CGPoint(x: horizontalPadding + imageSize.width + iconSpacing, y: valueY))
+            detail.xText.draw(at: CGPoint(x: width - horizontalPadding - timeSize.width, y: (height - timeSize.height) * 0.5))
+        }
+
+        let canvas = centerTooltipView ?? UIView()
+        if centerTooltipView == nil {
+            canvas.isUserInteractionEnabled = false
+            canvas.isAccessibilityElement = true
+            chartView.addSubview(canvas)
+            centerTooltipView = canvas
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        canvas.frame = canvasFrame
+        canvas.layer.contentsScale = contents.scale
+        canvas.layer.contents = contents.cgImage
+        canvas.accessibilityLabel = [detail.yText.string, detail.xText.string].joined(separator: ", ")
+        canvas.isHidden = false
+        CATransaction.commit()
+    }
+
+    /// 使用一条轮廓绘制圆角背景和下方箭头，阴影沿同一轮廓绘制。
+    private func centerTooltipPath(bodySize: CGSize, tip: CGPoint) -> CGPath {
+        let right = bodySize.width
+        let bodyHeight = bodySize.height
+        let radius = min(10, bodyHeight * 0.5)
+        let arrowHalfWidth: CGFloat = 6
+        let arrowCenter = min(max(tip.x, radius + arrowHalfWidth), right - radius - arrowHalfWidth)
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: radius, y: 0))
+        path.addLine(to: CGPoint(x: right - radius, y: 0))
+        path.addQuadCurve(to: CGPoint(x: right, y: radius), control: CGPoint(x: right, y: 0))
+        path.addLine(to: CGPoint(x: right, y: bodyHeight - radius))
+        path.addQuadCurve(to: CGPoint(x: right - radius, y: bodyHeight), control: CGPoint(x: right, y: bodyHeight))
+        path.addLine(to: CGPoint(x: arrowCenter + arrowHalfWidth, y: bodyHeight))
+        path.addLine(to: tip)
+        path.addLine(to: CGPoint(x: arrowCenter - arrowHalfWidth, y: bodyHeight))
+        path.addLine(to: CGPoint(x: radius, y: bodyHeight))
+        path.addQuadCurve(to: CGPoint(x: 0, y: bodyHeight - radius), control: CGPoint(x: 0, y: bodyHeight))
+        path.addLine(to: CGPoint(x: 0, y: radius))
+        path.addQuadCurve(to: CGPoint(x: radius, y: 0), control: .zero)
+        path.closeSubpath()
+        return path
     }
 
     /// 在详情框中垂直排列两段富文本，Y 值在上、X 值在下，整体以 center 为中心。
