@@ -90,8 +90,11 @@ import UIKit
     public var gapStyle: GapStyle = .none
     /// 相邻点的屏幕 X 距离小于此阈值时，曲线段改用直线。单位为点，默认 2，设为 0 可关闭。
     public var bezierToLineMinDistance: CGFloat = 2
-    /// 捏合缩放后的最小 X 轴跨度，时间图的单位为秒。默认 3600，设为 0 可关闭这一最小跨度限制。
+    /// 可视窗口的最小 X 轴跨度，时间图的单位为秒。默认 3600，设为 0 可关闭这一最小跨度限制。
     public var minimumXRange: CGFloat = 3600
+    /// 可视窗口的最大 X 轴跨度，时间图的单位为秒。默认 CGFloat.greatestFiniteMagnitude，设为 0 可关闭限制。
+    /// 最大跨度小于最小跨度时，以最大跨度为准。跨度限制优先于日期档位和 X 轴边界。
+    public var maximumXRange: CGFloat = CGFloat.greatestFiniteMagnitude
     /// Y 轴范围策略。默认固定在 19 至 100，也可随全量或当前窗口的数据变化。
     public var yRangeType:YRangeType = .fixed(min: 19, max: 100)
     /// X 轴边界策略。默认根据数据首尾限制窗口，启用中线时允许额外的边界留白。
@@ -155,12 +158,12 @@ extension ChartModel {
         let now = Date().timeIntervalSince1970
         let firstX = CGFloat(lineModel.points.first?.x ?? now)
         let lastX = CGFloat(lineModel.points.last?.x ?? now)
-        let width = dateModeWidth(dateMode)
+        let width = limitedXWidth(dateModeWidth(dateMode) ?? (lastX - firstX))
         let range: (min: CGFloat, max: CGFloat)
         if hasCenterCrossLine, let latest = lineModel.points.last(where: { $0.dataType == .data }) {
-            range = centeredXRange(at: CGFloat(latest.x), width: width ?? (lastX - firstX))
+            range = centeredXRange(at: CGFloat(latest.x), width: width)
         } else {
-            range = (min: width.map { lastX - $0 } ?? firstX, max: lastX)
+            range = (min: lastX - width, max: lastX)
         }
         _ = applyVisibleXRange(range)
     }
@@ -450,12 +453,13 @@ extension ChartModel {
 
     /// 计算应用边界后的窗口，供直接设定范围和双击缩放共用。
     private func boundedXRange(_ range: (min: CGFloat, max: CGFloat)) -> (min: CGFloat, max: CGFloat) {
-        guard let bounds = xRangeBounds() else { return range }
+        guard let bounds = xRangeBounds() else { return xRangeWithLimitedWidth(range) }
         return constrainedXRange(range, within: bounds)
     }
 
-    /// 写入已确定的窗口范围，返回是否发生变化。
-    func applyVisibleXRange(_ range: (min: CGFloat, max: CGFloat)) -> Bool {
+    /// 写入窗口前统一检查跨度，覆盖平移、直接设置以及动画中的每一帧。
+    func applyVisibleXRange(_ proposed: (min: CGFloat, max: CGFloat)) -> Bool {
+        let range = xRangeWithLimitedWidth(proposed)
         guard range.min != minX || range.max != maxX else { return false }
         minX = range.min
         maxX = range.max
@@ -489,7 +493,7 @@ extension ChartModel {
         return (applyVisibleXRange(range), true)
     }
 
-    /// 以数据坐标 anchorX 为锚缩放初始窗口。达到最小跨度时保持锚点在原窗口中的相对位置。
+    /// 以数据坐标 anchorX 为锚缩放初始窗口。达到跨度限制时保持锚点在原窗口中的相对位置。
     func zoomedXRange(
         from initial: (min: CGFloat, max: CGFloat),
         anchorX: CGFloat,
@@ -499,15 +503,34 @@ extension ChartModel {
             min: anchorX - (anchorX - initial.min) * scale,
             max: anchorX + (initial.max - anchorX) * scale
         )
-        let minimumWidth = max(minimumXRange, 0)
-        guard minimumWidth > 0, proposed.max - proposed.min < minimumWidth else { return proposed }
+        let proposedWidth = proposed.max - proposed.min
+        let width = limitedXWidth(proposedWidth)
+        guard width != proposedWidth else { return proposed }
 
         let originalWidth = initial.max - initial.min
         let anchorRatio = originalWidth > 0
             ? min(max((anchorX - initial.min) / originalWidth, 0), 1)
             : 0.5
-        let lower = anchorX - minimumWidth * anchorRatio
-        return (lower, lower + minimumWidth)
+        let lower = anchorX - width * anchorRatio
+        return (lower, lower + width)
+    }
+
+    /// 统一应用跨度配置。上下限冲突时上限优先。
+    private func limitedXWidth(_ width: CGFloat) -> CGFloat {
+        let minimumWidth = max(minimumXRange, 0)
+        let width = max(width, minimumWidth)
+        return maximumXRange > 0 ? min(width, maximumXRange) : width
+    }
+
+    /// 调整跨度时，中线模式固定窗口中心，普通模式固定右端。
+    private func xRangeWithLimitedWidth(_ range: (min: CGFloat, max: CGFloat)) -> (min: CGFloat, max: CGFloat) {
+        let currentWidth = range.max - range.min
+        let width = limitedXWidth(currentWidth)
+        guard width != currentWidth else { return range }
+        if hasCenterCrossLine {
+            return centeredXRange(at: range.min + currentWidth * 0.5, width: width)
+        }
+        return (range.max - width, range.max)
     }
 
     /// 计算双击后的 X 窗口和日期模式，供视图插值。
@@ -558,13 +581,25 @@ extension ChartModel {
         let width = max - min
         let padding = centerRangePadding(forWidth: width)
         guard hasCenterCrossLine, width.isFinite, width >= 0, bounds.min <= bounds.max else {
-            return (Swift.max(min, bounds.min - padding), Swift.min(max, bounds.max + padding))
+            let lowerBound = bounds.min - padding
+            let upperBound = bounds.max + padding
+            let clippedMin = Swift.max(min, lowerBound)
+            let clippedMax = Swift.min(max, upperBound)
+            let clippedWidth = clippedMax - clippedMin
+            let allowedWidth = limitedXWidth(clippedWidth)
+            guard allowedWidth > clippedWidth else {
+                return xRangeWithLimitedWidth((clippedMin, clippedMax))
+            }
+
+            // 能容纳最小跨度时将窗口移回边界内，否则保留最小跨度并贴住右边界。
+            let right = Swift.min(Swift.max(clippedMax, lowerBound + allowedWidth), upperBound)
+            return (right - allowedWidth, right)
         }
 
         let center: CGFloat = min + padding
         let clampedCenter = Swift.min(Swift.max(center, bounds.min), bounds.max)
-        guard clampedCenter != center else { return (min, max) }
-        return (clampedCenter - padding, clampedCenter + padding)
+        guard clampedCenter != center else { return xRangeWithLimitedWidth(range) }
+        return centeredXRange(at: clampedCenter, width: limitedXWidth(width))
     }
 
     /// 中线开启时返回半个窗口的留白宽度，使边缘点也可居中。参数和返回值均使用 X 轴单位。
@@ -575,7 +610,8 @@ extension ChartModel {
     /// 切换日期模式时，中线模式保持当前中心，普通模式固定右端。
     func dateModeXRange(_ mode: DateMode) -> (min: CGFloat, max: CGFloat) {
         // 首帧前只保留请求的日期模式，初始窗口仍由可视区准备流程计算。
-        guard minX != 0 || maxX != 0, let width = dateModeWidth(mode) else { return (minX, maxX) }
+        guard minX != 0 || maxX != 0 else { return (minX, maxX) }
+        let width = limitedXWidth(dateModeWidth(mode) ?? (maxX - minX))
         guard hasCenterCrossLine else { return (maxX - width, maxX) }
         let centerX = minX + (maxX - minX) * 0.5
         return centeredXRange(at: centerX, width: width)

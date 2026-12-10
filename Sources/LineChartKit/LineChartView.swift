@@ -559,7 +559,7 @@ extension LineChartView {
         pinchStart = (gesture.location(in: self), chartModel.minX, chartModel.maxX)
     }
 
-    /// 使用手势缩放比例的倒数，以初始触点为锚计算窗口，再应用最小跨度和范围边界。
+    /// 使用手势缩放比例的倒数，以初始触点为锚计算窗口，再应用跨度限制和范围边界。
     private func changePinch(_ gesture: UIPinchGestureRecognizer) {
         let initial = (min: pinchStart.minX, max: pinchStart.maxX)
         let position = horizontalPositionInPlot(at: pinchStart.location.x)
