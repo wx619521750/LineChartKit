@@ -5,7 +5,7 @@ import PackageDescription
 let package = Package(
     name: "LineChartKit",
     platforms: [
-        .iOS(.v15)
+        .iOS(.v14)
     ],
     products: [
         .library(
