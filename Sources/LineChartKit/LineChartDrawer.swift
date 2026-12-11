@@ -978,22 +978,22 @@ extension LineChartDrawer {
         guard point.y >= chartModel.chartContentInsert.top, point.y <= contentBottom else { return }
 
         switch line.lableStyle {
-        case .left(let color, let font, let offset):
+        case .left(let color, let font, let offset, let padding, let backgroundColor, let radius):
             drawHorizontalLineLabel(
                 line,
-                x: chartModel.chartContentInsert.left + (offset ?? 0),
+                x: chartModel.chartContentInsert.left + offset,
                 anchor: .maxxcentery,
                 color: color,
-                font: font,
+                font: font, padding: padding, backgroundColor: backgroundColor, radius: radius,
                 ctx: ctx
             )
-        case .right(let color, let font, let offset):
+        case .right(let color, let font, let offset, let padding, let backgroundColor, let radius):
             drawHorizontalLineLabel(
                 line,
-                x: layer.bounds.width - chartModel.chartContentInsert.right + (offset ?? 0),
+                x: layer.bounds.width - chartModel.chartContentInsert.right + offset,
                 anchor: .minxcentery,
                 color: color,
-                font: font,
+                font: font, padding: padding, backgroundColor: backgroundColor, radius: radius,
                 ctx: ctx
             )
         default:
@@ -1008,6 +1008,9 @@ extension LineChartDrawer {
     ///   - anchor: 文字或文字背景相对锚点的对齐方式。
     ///   - color: 此处采用的前景色，或提供给格式化代理的默认颜色。
     ///   - font: 直接绘制文字或交给代理作为默认值的字体。
+    ///   - padding: 标签的四边内边距。
+    ///   - backgroundColor: 标签的背景填充色。
+    ///   - radius: 标签的背景圆角半径。
     ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func drawHorizontalLineLabel(
         _ line: HorizontalLine,
@@ -1015,10 +1018,12 @@ extension LineChartDrawer {
         anchor: TextDrawAnchor,
         color: UIColor,
         font: UIFont,
+        padding: UIEdgeInsets,
+        backgroundColor: UIColor?,
+        radius: CGFloat,
         ctx: CGContext
     ) {
-        let padding = UIEdgeInsets(top: 4, left: 6, bottom: 4, right: 6)
-        let positions = horizontalLinesMaxMinDrawY(insert: padding, distance: 4)
+        let positions = horizontalLinesMaxMinDrawY(distance: 4)
         let y = line.y == chartModel.horizontalLines.map(\.y).min() ? positions.0 : positions.1
         let text = horizontalLineAttributedText(line, color: color, font: font)
         UIGraphicsPushContext(ctx)
@@ -1026,7 +1031,8 @@ extension LineChartDrawer {
             text,
             point: CGPoint(x: x, y: y),
             anchor: anchor,
-            backgroundColor: color.withAlphaComponent(0.1),
+            backgroundColor: backgroundColor,
+            cornerRadius: radius,
             padding: padding
         )
         UIGraphicsPopContext()
@@ -1546,11 +1552,12 @@ extension LineChartDrawer {
     /// - Parameters:
     ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func drawBottomAxisLabels(ctx: CGContext) {
-        guard case .bottom(let color, let font, let offset) = chartModel.bottomAxisLabelStyel else { return }
+        guard case .bottom(let color, let font, let offset, let padding, let backgroundColor, let radius) = chartModel.bottomAxisLabelStyel else { return }
         let labels = bottomAxisLabels()
         let bottomY = layer.bounds.height - chartModel.chartContentInsert.bottom
-        let labelY = bottomY + (offset ?? 0)
-        var labelHeight = font.lineHeight
+        let labelY = bottomY + offset
+        let verticalPadding = padding.top + padding.bottom
+        var labelHeight = font.lineHeight + verticalPadding
         let showsFlowDate: Bool
         if case .bottom = chartModel.bottomAxisFlowDateStyel,
            case .dateAdapt = chartModel.bottomGraduationStepType {
@@ -1569,12 +1576,13 @@ extension LineChartDrawer {
                 font: font
             )
             if showsFlowDate {
-                labelHeight = max(labelHeight, text.size().height)
+                labelHeight = max(labelHeight, text.size().height + verticalPadding)
             }
             drawAttributedText(
                 text,
                 point: CGPoint(x: x, y: labelY),
                 anchor: .centerxminy,
+                padding: padding, backgroundColor: backgroundColor, radius: radius,
                 ctx: ctx
             )
             addBottomGraduation(atX: x, bottomY: bottomY, ctx: ctx)
@@ -1597,11 +1605,11 @@ extension LineChartDrawer {
         case .week, .month, .year: component = .year
         case .none: return
         }
-        guard case .bottom(let color, let font, let offset) = chartModel.bottomAxisFlowDateStyel else { return }
+        guard case .bottom(let color, let font, let offset, let padding, let backgroundColor, let radius) = chartModel.bottomAxisFlowDateStyel else { return }
 
         let rect = chartContentRect
         let span = chartModel.maxX - chartModel.minX
-        let y = labelBottom + (offset ?? 4)
+        let y = labelBottom + offset
         guard rect.width > 0, span.isFinite, span > 0, y < layer.bounds.height else { return }
 
         let axisLeft = chartModel.horizontalAxisFullFrame ? 0 : rect.minX
@@ -1647,18 +1655,18 @@ extension LineChartDrawer {
                 string: LineChartDateFormatter.string(from: timestamp, format: component == .day ? "yyyy/MM/dd" : "yyyy"),
                 attributes: [.font: font, .foregroundColor: color]
             )
+            let labelWidth = ceil(text.size().width + padding.left + padding.right)
             let labelX: CGFloat
             switch chartModel.bottomAxisFlowDateDirection {
             case .fromLeft:
-                labelX = nextBoundaryX.map { max(startX, min(clipLeft, $0 - ceil(text.size().width))) } ?? clipLeft
+                labelX = nextBoundaryX.map { max(startX, min(clipLeft, $0 - labelWidth)) } ?? clipLeft
             case .fromRight:
-                let width = ceil(text.size().width)
-                let preferredX = max(startX, clipRight - width)
-                labelX = nextBoundaryX.map { min(preferredX, $0 - width) } ?? preferredX
+                let preferredX = max(startX, clipRight - labelWidth)
+                labelX = nextBoundaryX.map { min(preferredX, $0 - labelWidth) } ?? preferredX
             }
             ctx.saveGState()
             ctx.clip(to: CGRect(x: clipLeft, y: y, width: clipRight - clipLeft, height: layer.bounds.height - y))
-            drawAttributedText(text, point: CGPoint(x: labelX, y: y), anchor: .minxminy, ctx: ctx)
+            drawAttributedText(text, point: CGPoint(x: labelX, y: y), anchor: .minxminy, padding: padding, backgroundColor: backgroundColor, radius: radius, ctx: ctx)
             ctx.restoreGState()
         }
     }
@@ -1716,10 +1724,10 @@ extension LineChartDrawer {
             type: chartModel.rightGraduationStepType
         )
         switch chartModel.rightAxisLabelStyel {
-        case .right(let color, let font, let offset):
-            drawRightAxisOutsideLabels(steps, color: color, font: font, offset: offset, ctx: ctx)
-        case .left(let color, let font, let offset):
-            drawRightAxisInsideLabels(steps, color: color, font: font, offset: offset, ctx: ctx)
+        case .right(let color, let font, let offset, let padding, let backgroundColor, let radius):
+            drawRightAxisOutsideLabels(steps, color: color, font: font, offset: offset, padding: padding, backgroundColor: backgroundColor, radius: radius, ctx: ctx)
+        case .left(let color, let font, let offset, let padding, let backgroundColor, let radius):
+            drawRightAxisInsideLabels(steps, color: color, font: font, offset: offset, padding: padding, backgroundColor: backgroundColor, radius: radius, ctx: ctx)
         default:
             return
         }
@@ -1731,13 +1739,19 @@ extension LineChartDrawer {
     ///   - steps: 要标注的右轴刻度数据 Y 值。
     ///   - color: 此处采用的前景色，或提供给格式化代理的默认颜色。
     ///   - font: 直接绘制文字或交给代理作为默认值的字体。
-    ///   - offset: 标签相对轴线的偏移量，单位为点，nil 时使用默认布局。
+    ///   - offset: 标签相对轴线的偏移量，单位为点。
+    ///   - padding: 标签的四边内边距。
+    ///   - backgroundColor: 标签背景色，nil 时只绘制文字。
+    ///   - radius: 标签背景的圆角半径，单位为点。
     ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func drawRightAxisOutsideLabels(
         _ steps: [CGFloat],
         color: UIColor,
         font: UIFont,
-        offset: CGFloat?,
+        offset: CGFloat,
+        padding: UIEdgeInsets,
+        backgroundColor: UIColor?,
+        radius: CGFloat,
         ctx: CGContext
     ) {
         let rightX = layer.bounds.width - chartModel.chartContentInsert.right
@@ -1752,8 +1766,9 @@ extension LineChartDrawer {
             )
             drawAttributedText(
                 text,
-                point: CGPoint(x: rightX + (offset ?? 0), y: y),
+                point: CGPoint(x: rightX + offset, y: y),
                 anchor: .minxcentery,
+                padding: padding, backgroundColor: backgroundColor, radius: radius,
                 ctx: ctx
             )
             addOutsideRightGraduation(rightX: rightX, y: y, ctx: ctx)
@@ -1765,13 +1780,19 @@ extension LineChartDrawer {
     ///   - steps: 要标注的右轴刻度数据 Y 值。
     ///   - color: 此处采用的前景色，或提供给格式化代理的默认颜色。
     ///   - font: 直接绘制文字或交给代理作为默认值的字体。
-    ///   - offset: 标签相对轴线的偏移量，单位为点，nil 时使用默认布局。
+    ///   - offset: 标签相对轴线的偏移量，单位为点。
+    ///   - padding: 标签的四边内边距。
+    ///   - backgroundColor: 标签背景色，nil 时只绘制文字。
+    ///   - radius: 标签背景的圆角半径，单位为点。
     ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func drawRightAxisInsideLabels(
         _ steps: [CGFloat],
         color: UIColor,
         font: UIFont,
-        offset: CGFloat?,
+        offset: CGFloat,
+        padding: UIEdgeInsets,
+        backgroundColor: UIColor?,
+        radius: CGFloat,
         ctx: CGContext
     ) {
         let rightX = layer.bounds.width - chartModel.chartContentInsert.right
@@ -1784,14 +1805,15 @@ extension LineChartDrawer {
                 color: color,
                 font: font
             )
-            let textRightX = rightX + (offset ?? 0)
+            let textRightX = rightX + offset
             drawAttributedText(
                 text,
                 point: CGPoint(x: textRightX, y: y),
                 anchor: .maxxcentery,
+                padding: padding, backgroundColor: backgroundColor, radius: radius,
                 ctx: ctx
             )
-            let lineEndX = textRightX - text.size().width - 4
+            let lineEndX = textRightX - text.size().width - padding.left - padding.right - 4
             guard lineEndX > chartModel.chartContentInsert.left else { continue }
             addInsideRightGraduation(lineEndX: lineEndX, y: y, ctx: ctx)
         }
@@ -1879,15 +1901,22 @@ extension LineChartDrawer {
     ///   - text: 准备用于绘制的富文本内容。
     ///   - point: 用于本次处理的屏幕坐标。
     ///   - anchor: 文字或文字背景相对锚点的对齐方式。
+    ///   - padding: 标签的四边内边距。
+    ///   - backgroundColor: 标签的背景填充色。
+    ///   - radius: 标签的背景圆角半径。
     ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func drawAttributedText(
         _ text: NSAttributedString,
         point: CGPoint,
         anchor: TextDrawAnchor,
+        padding: UIEdgeInsets,
+        backgroundColor: UIColor?,
+        radius: CGFloat,
         ctx: CGContext
     ) {
         UIGraphicsPushContext(ctx)
-        _ = drawText(text, point: point, anchor: anchor, clampToChartContent: false)
+        _ = drawText(text, point: point, anchor: anchor, backgroundColor: backgroundColor,
+                     cornerRadius: radius, padding: padding, clampToChartContent: false)
         UIGraphicsPopContext()
     }
     
@@ -2046,9 +2075,9 @@ extension LineChartDrawer {
         
         switch chartModel.bottomAxisMaxMinStyel {
             
-        case .bottom(let color, let font, let offset):
+        case .bottom(let color, let font, let offset, let padding, let backgroundColor, let radius):
             let minx = chartModel.horizontalAxisFullFrame ? 0:chartModel.chartContentInsert.left
-            let miny = layer.bounds.height-(offset ?? 0)
+            let miny = layer.bounds.height-offset
             let minstr = chartView.delegate?.lineChartViewBottomAxisMaxMinFormatStr?(
                 chartView: chartView,
                 x: chartModel.minX,
@@ -2056,11 +2085,11 @@ extension LineChartDrawer {
                 font: font
             ) ?? NSAttributedString(string: LineChartDateFormatter.string(from: chartModel.minX, format: "yyyy-MM-dd HH:mm:ss"), attributes: [.foregroundColor:color,.font:font])
             UIGraphicsPushContext(ctx)
-            drawText(minstr, point: CGPoint.init(x: minx, y: miny), anchor: .minxmaxy, clampToChartContent: false)
+            drawText(minstr, point: CGPoint.init(x: minx, y: miny), anchor: .minxmaxy, backgroundColor: backgroundColor, cornerRadius: radius, padding: padding, clampToChartContent: false)
             UIGraphicsPopContext()
             ctx.strokePath()
             let maxx = chartModel.horizontalAxisFullFrame ? layer.bounds.width:layer.bounds.width-chartModel.chartContentInsert.right
-            let maxy = layer.bounds.height-(offset ?? 0)
+            let maxy = layer.bounds.height-offset
             let maxstr = chartView.delegate?.lineChartViewBottomAxisMaxMinFormatStr?(
                 chartView: chartView,
                 x: chartModel.maxX,
@@ -2068,7 +2097,7 @@ extension LineChartDrawer {
                 font: font
             ) ?? NSAttributedString(string: LineChartDateFormatter.string(from: chartModel.maxX, format: "yyyy-MM-dd HH:mm:ss"), attributes: [.foregroundColor:color,.font:font])
             UIGraphicsPushContext(ctx)
-            drawText(maxstr, point: CGPoint.init(x: maxx, y: maxy), anchor: .maxxmaxy, clampToChartContent: false)
+            drawText(maxstr, point: CGPoint.init(x: maxx, y: maxy), anchor: .maxxmaxy, backgroundColor: backgroundColor, cornerRadius: radius, padding: padding, clampToChartContent: false)
             UIGraphicsPopContext()
             ctx.strokePath()
         default:
@@ -2077,35 +2106,35 @@ extension LineChartDrawer {
         
         switch chartModel.rightAxisMaxMinStyel {
             
-        case .left(let color, let font, let offset):
-            let minx = layer.bounds.width - chartModel.chartContentInsert.right+(offset ?? 0)
+        case .left(let color, let font, let offset, let padding, let backgroundColor, let radius):
+            let minx = layer.bounds.width - chartModel.chartContentInsert.right+offset
             let miny = layer.bounds.height - chartModel.chartContentInsert.bottom
             let minstr = NSAttributedString(string: "\(chartModel.minY)", attributes: [.foregroundColor:color,.font:font])
             UIGraphicsPushContext(ctx)
-            drawText(minstr, point: CGPoint.init(x: minx, y: miny), anchor: .maxxmaxy,backgroundColor: .white,cornerRadius: 0,padding: .init(top: 4, left: 8, bottom: 4, right: 8))
+            drawText(minstr, point: CGPoint.init(x: minx, y: miny), anchor: .maxxmaxy,backgroundColor: backgroundColor, cornerRadius: radius, padding: padding)
             UIGraphicsPopContext()
             ctx.strokePath()
-            let maxx = layer.bounds.width - chartModel.chartContentInsert.right+(offset ?? 0)
+            let maxx = layer.bounds.width - chartModel.chartContentInsert.right+offset
             let maxy = chartModel.chartContentInsert.top
             let maxstr = NSAttributedString(string: "\(chartModel.maxY)", attributes: [.foregroundColor:color,.font:font])
             UIGraphicsPushContext(ctx)
-            drawText(maxstr, point: CGPoint.init(x: maxx, y: maxy), anchor: .maxxminy,backgroundColor: .white,cornerRadius: 0,padding: .init(top: 4, left: 8, bottom: 4, right: 8))
+            drawText(maxstr, point: CGPoint.init(x: maxx, y: maxy), anchor: .maxxminy,backgroundColor: backgroundColor, cornerRadius: radius, padding: padding)
             UIGraphicsPopContext()
             ctx.strokePath()
             break
-        case .right(let color, let font, let offset):
-            let minx = layer.bounds.width - chartModel.chartContentInsert.right+(offset ?? 0)
+        case .right(let color, let font, let offset, let padding, let backgroundColor, let radius):
+            let minx = layer.bounds.width - chartModel.chartContentInsert.right+offset
             let miny = layer.bounds.height - chartModel.chartContentInsert.bottom
             let minstr = NSAttributedString(string: "\(chartModel.minY)", attributes: [.foregroundColor:color,.font:font])
             UIGraphicsPushContext(ctx)
-            drawText(minstr, point: CGPoint.init(x: minx, y: miny), anchor: .maxxmaxy,backgroundColor: .white,cornerRadius: 0,padding: .init(top: 4, left: 8, bottom: 4, right: 8))
+            drawText(minstr, point: CGPoint.init(x: minx, y: miny), anchor: .maxxmaxy,backgroundColor: backgroundColor, cornerRadius: radius, padding: padding)
             UIGraphicsPopContext()
             ctx.strokePath()
-            let maxx = layer.bounds.width - chartModel.chartContentInsert.right+(offset ?? 0)
+            let maxx = layer.bounds.width - chartModel.chartContentInsert.right+offset
             let maxy = chartModel.chartContentInsert.top
             let maxstr = NSAttributedString(string: "\(chartModel.maxY)", attributes: [.foregroundColor:color,.font:font])
             UIGraphicsPushContext(ctx)
-            drawText(maxstr, point: CGPoint.init(x: maxx, y: maxy), anchor: .maxxminy,backgroundColor: .white,cornerRadius: 0,padding: .init(top: 4, left: 8, bottom: 4, right: 8))
+            drawText(maxstr, point: CGPoint.init(x: maxx, y: maxy), anchor: .maxxminy,backgroundColor: backgroundColor, cornerRadius: radius, padding: padding)
             UIGraphicsPopContext()
             ctx.strokePath()
             break
@@ -2119,10 +2148,9 @@ extension LineChartDrawer {
     func drawAxisDataMaxMinLable(ctx: CGContext) {
         guard let dataMinY = chartModel.lineModel.drawnMinY,
               let dataMaxY = chartModel.lineModel.drawnMaxY else { return }
-        let padding:UIEdgeInsets = .init(top: 0, left: 0, bottom: 0, right: 0)
         switch chartModel.rightAxisDataMaxMinStyel {
                 
-            case .left(let color, let font, let offset):
+            case .left(let color, let font, let offset, let padding, let backgroundColor, let radius):
                 let formatMaxMin = chartView.delegate?.lineChartViewRightAxisDataMaxMinFormatStr?(
                     chartView: chartView,
                     min: dataMinY,
@@ -2130,9 +2158,9 @@ extension LineChartDrawer {
                     color: color,
                     font: font
                 )
-                let minx = layer.bounds.width - chartModel.chartContentInsert.right+(offset ?? 0)
+                let minx = layer.bounds.width - chartModel.chartContentInsert.right+offset
                 let minstr = formatMaxMin?.min ?? NSAttributedString(string: String(format: "%.1f", dataMinY), attributes: [.foregroundColor:color,.font:font])
-                let maxx = layer.bounds.width - chartModel.chartContentInsert.right+(offset ?? 0)
+                let maxx = layer.bounds.width - chartModel.chartContentInsert.right+offset
                 let maxstr = formatMaxMin?.max ?? NSAttributedString(string: String(format: "%.1f", dataMaxY), attributes: [.foregroundColor:color,.font:font])
                 let positions = rightAxisDataMaxMinDrawY(
                     dataMinY: dataMinY, dataMaxY: dataMaxY,
@@ -2141,14 +2169,14 @@ extension LineChartDrawer {
                 var minStrSize = CGSize.zero
                 if let y = positions.min {
                     UIGraphicsPushContext(ctx)
-                    minStrSize = drawText(minstr, point: CGPoint(x: minx, y: y), anchor: .maxxcentery, backgroundColor: .white.withAlphaComponent(0.8), cornerRadius: 0, padding: padding)
+                    minStrSize = drawText(minstr, point: CGPoint(x: minx, y: y), anchor: .maxxcentery, backgroundColor: backgroundColor, cornerRadius: radius, padding: padding)
                     UIGraphicsPopContext()
                     ctx.strokePath()
                 }
                 var maxStrSize = CGSize.zero
                 if let y = positions.max {
                     UIGraphicsPushContext(ctx)
-                    maxStrSize = drawText(maxstr, point: CGPoint(x: maxx, y: y), anchor: .maxxcentery, backgroundColor: .white.withAlphaComponent(0.8), cornerRadius: 0, padding: padding)
+                    maxStrSize = drawText(maxstr, point: CGPoint(x: maxx, y: y), anchor: .maxxcentery, backgroundColor: backgroundColor, cornerRadius: radius, padding: padding)
                     UIGraphicsPopContext()
                     ctx.strokePath()
                 }
@@ -2159,21 +2187,21 @@ extension LineChartDrawer {
                 ctx.setStrokeColor(UIColor(red: 196/255.0, green: 196/255.0, blue: 196/255.0, alpha: 1.0).withAlphaComponent(0.5).cgColor)
                 ctx.setLineDash(phase: 0, lengths: [6,3])
                 var startPoint = CGPoint.init(x: chartModel.chartContentInsert.left, y: pointMin.y)
-                var endPoint = CGPoint.init(x: layer.bounds.width-chartModel.chartContentInsert.right-minStrSize.width+(offset ?? 0), y: pointMin.y)
+                var endPoint = CGPoint.init(x: layer.bounds.width-chartModel.chartContentInsert.right-minStrSize.width+offset, y: pointMin.y)
                 ctx.move(to: startPoint)
                 ctx.addLine(to: endPoint)
                 ctx.strokePath()
                 
                 let pointMax = ptPointFromPoint(point: .init(x: 0, y: dataMaxY))
                 startPoint = CGPoint.init(x: chartModel.chartContentInsert.left, y: pointMax.y)
-                endPoint = CGPoint.init(x: layer.bounds.width-chartModel.chartContentInsert.right-maxStrSize.width+(offset ?? 0), y: pointMax.y)
+                endPoint = CGPoint.init(x: layer.bounds.width-chartModel.chartContentInsert.right-maxStrSize.width+offset, y: pointMax.y)
                 ctx.move(to: startPoint)
                 ctx.addLine(to: endPoint)
                 ctx.strokePath()
                 
                 ctx.restoreGState()
                 break
-            case .right(let color, let font, let offset):
+            case .right(let color, let font, let offset, let padding, let backgroundColor, let radius):
                 let formatMaxMin = chartView.delegate?.lineChartViewRightAxisDataMaxMinFormatStr?(
                     chartView: chartView,
                     min: dataMinY,
@@ -2181,9 +2209,9 @@ extension LineChartDrawer {
                     color: color,
                     font: font
                 )
-                let minx = layer.bounds.width - chartModel.chartContentInsert.right+(offset ?? 0)
+                let minx = layer.bounds.width - chartModel.chartContentInsert.right+offset
                 let minstr = formatMaxMin?.min ?? NSAttributedString(string: "\(dataMinY)", attributes: [.foregroundColor:color,.font:font])
-                let maxx = layer.bounds.width - chartModel.chartContentInsert.right+(offset ?? 0)
+                let maxx = layer.bounds.width - chartModel.chartContentInsert.right+offset
                 let maxstr = formatMaxMin?.max ?? NSAttributedString(string: "\(dataMaxY)", attributes: [.foregroundColor:color,.font:font])
                 let positions = rightAxisDataMaxMinDrawY(
                     dataMinY: dataMinY, dataMaxY: dataMaxY,
@@ -2191,13 +2219,13 @@ extension LineChartDrawer {
                 )
                 if let y = positions.min {
                     UIGraphicsPushContext(ctx)
-                    _ = drawText(minstr, point: CGPoint(x: minx, y: y), anchor: .minxcentery, backgroundColor: .white.withAlphaComponent(0.8), cornerRadius: 0, padding: padding)
+                    _ = drawText(minstr, point: CGPoint(x: minx, y: y), anchor: .minxcentery, backgroundColor: backgroundColor, cornerRadius: radius, padding: padding)
                     UIGraphicsPopContext()
                     ctx.strokePath()
                 }
                 if let y = positions.max {
                     UIGraphicsPushContext(ctx)
-                    _ = drawText(maxstr, point: CGPoint(x: maxx, y: y), anchor: .minxcentery, backgroundColor: .white.withAlphaComponent(0.8), cornerRadius: 0, padding: padding)
+                    _ = drawText(maxstr, point: CGPoint(x: maxx, y: y), anchor: .minxcentery, backgroundColor: backgroundColor, cornerRadius: radius, padding: padding)
                     UIGraphicsPopContext()
                     ctx.strokePath()
                 }
@@ -2208,14 +2236,14 @@ extension LineChartDrawer {
                 ctx.setStrokeColor(UIColor(red: 196/255.0, green: 196/255.0, blue: 196/255.0, alpha: 1.0).withAlphaComponent(0.5).cgColor)
                 ctx.setLineDash(phase: 0, lengths: [6,3])
                 var startPoint = CGPoint.init(x: chartModel.chartContentInsert.left, y: pointMin.y)
-                var endPoint = CGPoint.init(x: layer.bounds.width-chartModel.chartContentInsert.right+(offset ?? 0), y: pointMin.y)
+                var endPoint = CGPoint.init(x: layer.bounds.width-chartModel.chartContentInsert.right+offset, y: pointMin.y)
                 ctx.move(to: startPoint)
                 ctx.addLine(to: endPoint)
                 ctx.strokePath()
                 
                 let pointMax = ptPointFromPoint(point: .init(x: 0, y: dataMaxY))
                 startPoint = CGPoint.init(x: chartModel.chartContentInsert.left, y: pointMax.y)
-                endPoint = CGPoint.init(x: layer.bounds.width-chartModel.chartContentInsert.right+(offset ?? 0), y: pointMax.y)
+                endPoint = CGPoint.init(x: layer.bounds.width-chartModel.chartContentInsert.right+offset, y: pointMax.y)
                 ctx.move(to: startPoint)
                 ctx.addLine(to: endPoint)
                 ctx.strokePath()
@@ -2234,11 +2262,10 @@ extension LineChartDrawer {
     private func drawAxisDataAverageLabel(ctx: CGContext) {
         guard let average = chartModel.lineModel.visibleAverageY else { return }
         let lineY = ptPointFromPoint(point: .init(x: 0, y: average)).y
-        let padding = UIEdgeInsets.zero
 
         switch chartModel.rightAxisDataAvarageStyle {
-        case .left(let color, let font, let offset):
-            let x = layer.bounds.width-chartModel.chartContentInsert.right+(offset ?? 0)
+        case .left(let color, let font, let offset, let padding, let backgroundColor, let radius):
+            let x = layer.bounds.width-chartModel.chartContentInsert.right+offset
             let text = chartView.delegate?.lineChartViewRightAxisDataAverageFormatStr?(
                 chartView: chartView,
                 value: average,
@@ -2249,7 +2276,7 @@ extension LineChartDrawer {
                 attributes: [.foregroundColor: color, .font: font]
             )
             UIGraphicsPushContext(ctx)
-            let size = drawText(text, point: CGPoint(x: x, y: lineY), anchor: .maxxcentery, backgroundColor: .white.withAlphaComponent(0.8), cornerRadius: 0, padding: padding)
+            let size = drawText(text, point: CGPoint(x: x, y: lineY), anchor: .maxxcentery, backgroundColor: backgroundColor, cornerRadius: radius, padding: padding)
             UIGraphicsPopContext()
             ctx.saveGState()
             ctx.setLineWidth(1)
@@ -2259,8 +2286,8 @@ extension LineChartDrawer {
             ctx.addLine(to: CGPoint(x: x-size.width, y: lineY))
             ctx.strokePath()
             ctx.restoreGState()
-        case .right(let color, let font, let offset):
-            let x = layer.bounds.width-chartModel.chartContentInsert.right+(offset ?? 0)
+        case .right(let color, let font, let offset, let padding, let backgroundColor, let radius):
+            let x = layer.bounds.width-chartModel.chartContentInsert.right+offset
             let text = chartView.delegate?.lineChartViewRightAxisDataAverageFormatStr?(
                 chartView: chartView,
                 value: average,
@@ -2271,7 +2298,7 @@ extension LineChartDrawer {
                 attributes: [.foregroundColor: color, .font: font]
             )
             UIGraphicsPushContext(ctx)
-            drawText(text, point: CGPoint(x: x, y: lineY), anchor: .minxcentery, backgroundColor: .white.withAlphaComponent(0.8), cornerRadius: 0, padding: padding)
+            drawText(text, point: CGPoint(x: x, y: lineY), anchor: .minxcentery, backgroundColor: backgroundColor, cornerRadius: radius, padding: padding)
             UIGraphicsPopContext()
             ctx.saveGState()
             ctx.setLineWidth(1)
@@ -2356,10 +2383,10 @@ extension LineChartDrawer {
     ///   - line: 水平参考线配置，包含数据 Y 值及线条和标签样式。
     func horizontalLineAttributedText(_ line: HorizontalLine) -> NSAttributedString {
         switch line.lableStyle {
-        case .top(let color, let font, _),
-             .bottom(let color, let font, _),
-             .left(let color, let font, _),
-             .right(let color, let font, _):
+        case .top(let color, let font, _, _, _, _),
+             .bottom(let color, let font, _, _, _, _),
+             .left(let color, let font, _, _, _, _),
+             .right(let color, let font, _, _, _, _):
             return horizontalLineAttributedText(line, color: color, font: font)
         case .none:
             return NSAttributedString(string: String(format: "%.1f", line.y))
@@ -2368,17 +2395,16 @@ extension LineChartDrawer {
 
     /// 用数组首尾参考线的富文本高度和标签间距调整中心 Y，返回较小和较大 Y 值各自的屏幕位置。数组为空时返回 (0, 0)。
     /// - Parameters:
-    ///   - insert: 标签背景的四边内边距，单位为点。
     ///   - distance: 参考线标签之间期望保留的最小间距，单位为点。
     /// - Returns: 最小和最大参考线标签的屏幕中心 Y 坐标。
-    func horizontalLinesMaxMinDrawY(insert:UIEdgeInsets,distance:Double)->(Double,Double){
+    func horizontalLinesMaxMinDrawY(distance:Double)->(Double,Double){
         guard let firstLine = chartModel.horizontalLines.first,let lastLine = chartModel.horizontalLines.last else{return (0,0)}
         let minLine = firstLine.y < lastLine.y ? firstLine : lastLine
         let maxLine = firstLine.y < lastLine.y ? lastLine : firstLine
         let minText = horizontalLineAttributedText(minLine)
         let maxText = horizontalLineAttributedText(maxLine)
-        let minHeight = minText.size().height + insert.top + insert.bottom
-        let maxHeight = maxText.size().height + insert.top + insert.bottom
+        let minHeight = minText.size().height + minLine.lableStyle.labelPadding.top + minLine.lableStyle.labelPadding.bottom
+        let maxHeight = maxText.size().height + maxLine.lableStyle.labelPadding.top + maxLine.lableStyle.labelPadding.bottom
 
         let dataMinY = minLine.y
         let dataMaxY = maxLine.y

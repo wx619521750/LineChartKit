@@ -1272,18 +1272,43 @@ public enum LineStyle {
     /// 不绘制当前线条。
     case none //不绘制
 }
-//轴线文本配置
-public enum AxisLabelStyle{
+/// 轴标签方向及外观。offset、padding 和 radius 均使用点，backgroundColor 为 nil 时没有背景填充。
+public enum AxisLabelStyle {
     /// 保存顶部方向的颜色、字体和偏移。具体绘制位置由调用方决定。
-    case top(color:UIColor,font:UIFont,offset:CGFloat?)
+    case top(
+        color: UIColor, font: UIFont, offset: CGFloat = 0,
+        padding: UIEdgeInsets = .zero, backgroundColor: UIColor? = nil, radius: CGFloat = 0
+    )
     /// 保存底部方向的颜色、字体和偏移。用于底部轴标签时，偏移单位为点。
-    case bottom(color:UIColor,font:UIFont,offset:CGFloat?)
+    case bottom(
+        color: UIColor, font: UIFont, offset: CGFloat = 0,
+        padding: UIEdgeInsets = .zero, backgroundColor: UIColor? = nil, radius: CGFloat = 0
+    )
     /// 保存左侧方向的颜色、字体和偏移。用于右轴时，标签从轴线向左展开。
-    case left(color:UIColor,font:UIFont,offset:CGFloat?)
+    case left(
+        color: UIColor, font: UIFont, offset: CGFloat = 0,
+        padding: UIEdgeInsets = .zero, backgroundColor: UIColor? = nil, radius: CGFloat = 0
+    )
     /// 保存右侧方向的颜色、字体和偏移。用于右轴时，标签从轴线向右展开。
-    case right(color:UIColor,font:UIFont,offset:CGFloat?)
+    case right(
+        color: UIColor, font: UIFont, offset: CGFloat = 0,
+        padding: UIEdgeInsets = .zero, backgroundColor: UIColor? = nil, radius: CGFloat = 0
+    )
     /// 不绘制标签。
     case none
+
+    /// 标签尺寸计算使用的四边内边距。
+    var labelPadding: UIEdgeInsets {
+        switch self {
+        case .top(_, _, _, let padding, _, _),
+             .bottom(_, _, _, let padding, _, _),
+             .left(_, _, _, let padding, _, _),
+             .right(_, _, _, let padding, _, _):
+            return padding
+        case .none:
+            return .zero
+        }
+    }
 }
 
 /// 浮动日期或年份标签在底轴上的吸附方向。
