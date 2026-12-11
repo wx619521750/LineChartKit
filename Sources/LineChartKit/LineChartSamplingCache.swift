@@ -23,6 +23,12 @@ final class LineChartSamplingCache {
 
     /// 返回窗口内的采样点及曲线边界参考点。source 需要按 X 升序排列。
     /// 捏合期间只检查数据源和覆盖范围。缓存为空时返回 nil，由调用方使用原始点。
+    /// - Parameters:
+    ///   - source: 按 X 升序排列的原始数据源。
+    ///   - window: 当前可视窗口的最小和最大数据 X 值。
+    ///   - isPinching: 当前是否正在捏合，用于选择采样缓存的复用规则。
+    ///   - referencePointCount: 在可视范围两侧各保留的曲线参考点数量。
+    /// - Returns: 窗口采样点及必要的参考点，无可用缓存时为 nil。
     func sampledPoints(
         from source: [ChartPointModel],
         in window: (min: CGFloat, max: CGFloat),
@@ -58,6 +64,11 @@ final class LineChartSamplingCache {
     }
 
     /// 检查数据源和覆盖范围，边界比较容许少量误差。捏合以外还检查窗口宽度是否为原采样宽度的 0.5 至 2 倍。
+    /// - Parameters:
+    ///   - source: 按 X 升序排列的原始数据源。
+    ///   - window: 当前可视窗口的最小和最大数据 X 值。
+    ///   - isPinching: 当前是否正在捏合，用于选择采样缓存的复用规则。
+    /// - Returns: 当前缓存满足复用条件时为 true。
     private func isSamplingCacheValid(
         for source: [ChartPointModel],
         window: (min: CGFloat, max: CGFloat),
@@ -78,6 +89,8 @@ final class LineChartSamplingCache {
     }
 
     /// 按原始点数量和首尾对象身份判断是否可复用缓存。原地更新数据后由 reloadData 主动清理。
+    /// - Parameters:
+    ///   - source: 按 X 升序排列的原始数据源。
     private func samplingSourceMatches(_ source: [ChartPointModel]) -> Bool {
         samplingSourceCount == source.count
             && samplingSourceFirstIdentifier == source.first.map { ObjectIdentifier($0) }
@@ -85,6 +98,11 @@ final class LineChartSamplingCache {
     }
 
     /// 扩展窗口两侧的预取范围，尝试增量补点，不能复用时整段采样。最后更新缓存覆盖范围、基准宽度和数据源信息。
+    /// - Parameters:
+    ///   - source: 按 X 升序排列的原始数据源。
+    ///   - window: 当前可视窗口的最小和最大数据 X 值。
+    ///   - isPinching: 当前是否正在捏合，用于选择采样缓存的复用规则。
+    ///   - referencePointCount: 在可视范围两侧各保留的曲线参考点数量。
     private func rebuildSamplingCache(
         from source: [ChartPointModel],
         window: (min: CGFloat, max: CGFloat),
@@ -123,6 +141,11 @@ final class LineChartSamplingCache {
     }
 
     /// 以截在目标区间内的首尾 X 跨度换算屏数，再向上取整得到采样预算。完整重采样另设一屏下限。
+    /// - Parameters:
+    ///   - data: 用于本次处理的图表数据点，按数据 X 值排序。
+    ///   - range: 需要截取、保留或采样的 X 轴范围。
+    ///   - visibleRange: 可视窗口的 X 轴跨度，单位与窗口端点一致。
+    /// - Returns: 根据窗口覆盖屏数得到的目标采样点数。
     private func samplingBudget(
         for data: [ChartPointModel], in range: ClosedRange<CGFloat>, visibleRange: CGFloat
     ) -> Int {
@@ -134,6 +157,13 @@ final class LineChartSamplingCache {
 
     /// 对数据源相同、窗口等宽且缓存范围有重叠的平移增量采样。
     /// 复用重叠区并以两端锚点拼接新段，只压缩屏外点。条件不满足时返回 nil。
+    /// - Parameters:
+    ///   - range: 需要截取、保留或采样的 X 轴范围。
+    ///   - source: 按 X 升序排列的原始数据源。
+    ///   - window: 当前可视窗口的最小和最大数据 X 值。
+    ///   - isPinching: 当前是否正在捏合，用于选择采样缓存的复用规则。
+    ///   - referencePointCount: 在可视范围两侧各保留的曲线参考点数量。
+    /// - Returns: 复用并合并后的有序采样点。无法增量更新时为 nil。
     private func extendSamplingCache(
         to range: ClosedRange<CGFloat>,
         from source: [ChartPointModel],
@@ -181,6 +211,10 @@ final class LineChartSamplingCache {
     }
 
     /// 返回目标范围连同曲线参考点在采样数组中的索引，边界处的所有同 X 点也保留。
+    /// - Parameters:
+    ///   - range: 需要截取、保留或采样的 X 轴范围。
+    ///   - samples: 当前按 X 升序排列的缓存采样点。
+    ///   - referencePointCount: 在可视范围两侧各保留的曲线参考点数量。
     private func retainedSampleIndices(
         in range: ClosedRange<CGFloat>,
         from samples: [ChartPointModel],
@@ -193,6 +227,10 @@ final class LineChartSamplingCache {
     }
 
     /// 合并后的点数超出预算时，按两侧屏外点数量分配预算并重采样。窗口内的点和参考点全部保留，点数仍可能超标。
+    /// - Parameters:
+    ///   - samples: 当前按 X 升序排列的缓存采样点。
+    ///   - window: 当前可视窗口的最小和最大数据 X 值。
+    ///   - referencePointCount: 在可视范围两侧各保留的曲线参考点数量。
     private func compactSamplingOverscan(
         _ samples: [ChartPointModel],
         window: (min: CGFloat, max: CGFloat),
@@ -221,6 +259,9 @@ final class LineChartSamplingCache {
 
     /// 对有序点执行 LTTB。保留首尾，内部按点数分桶，用上一个选中点和下一桶均值选择面积最大的候选点。
     /// threshold 是补入 Y 极值前的目标点数。无需压缩或阈值小于 3 时直接返回输入。
+    /// - Parameters:
+    ///   - data: 用于本次处理的图表数据点，按数据 X 值排序。
+    ///   - threshold: 采样期望保留的点数，首尾点和极值保护由方法内部处理。
     private func resampleLTTB(
         data: [ChartPointModel],
         threshold: Int
@@ -261,6 +302,10 @@ final class LineChartSamplingCache {
     }
 
     /// 计算采样桶内 X、Y 的算术平均值。range 必须是数组内的有效非空区间。
+    /// - Parameters:
+    ///   - data: 用于本次处理的图表数据点，按数据 X 值排序。
+    ///   - range: 当前采样桶在数据数组中的索引范围。
+    /// - Returns: 采样桶内数据点的平均 X 和平均 Y。
     private func averagePoint(
         in data: [ChartPointModel],
         range: Range<Int>
@@ -276,6 +321,12 @@ final class LineChartSamplingCache {
     }
 
     /// 查找与上一选中点及下一桶均值构成最大三角形的候选点，等面积时保留先遇到的索引。
+    /// - Parameters:
+    ///   - data: 用于本次处理的图表数据点，按数据 X 值排序。
+    ///   - candidateRange: 当前采样桶在数据数组中的候选索引范围。
+    ///   - previousIndex: 上一个已保留采样点在数据数组中的索引。
+    ///   - averagePoint: 下一桶采样点的平均坐标，用作计算三角形面积的第三个顶点。
+    /// - Returns: 面积最大的候选点在源数组中的索引。
     private func largestTrianglePointIndex(
         in data: [ChartPointModel],
         candidateRange: Range<Int>,
@@ -300,6 +351,10 @@ final class LineChartSamplingCache {
     }
 
     /// 从已排序数组取得窗口内的点及曲线边缘所需的参考点，并生成独立数组。
+    /// - Parameters:
+    ///   - range: 需要截取、保留或采样的 X 轴范围。
+    ///   - points: 按 X 升序排列、用于本次计算的点集。
+    ///   - referencePointCount: 在可视范围两侧各保留的曲线参考点数量。
     private func points(
         in range: ClosedRange<CGFloat>,
         from points: [ChartPointModel],
@@ -309,6 +364,10 @@ final class LineChartSamplingCache {
     }
 
     /// 二分定位两个窗口边界，按插值方式扩展参考点，返回源数组索引。无点时返回空范围。
+    /// - Parameters:
+    ///   - range: 需要截取、保留或采样的 X 轴范围。
+    ///   - points: 按 X 升序排列、用于本次计算的点集。
+    ///   - referencePointCount: 在可视范围两侧各保留的曲线参考点数量。
     private func pointIndices(
         in range: ClosedRange<CGFloat>,
         from points: [ChartPointModel],
@@ -326,6 +385,9 @@ final class LineChartSamplingCache {
 }
 
 /// 按 X 插入可选点。nil 或同一对象已存在时跳过，同 X 的不同对象仍可插入。
+/// - Parameters:
+///   - point: 待补入的原始点，nil 时不修改结果。
+///   - result: 按 X 排序的采样结果数组，找到遗漏点时会原地插入。
 func insertIfMissing(
     _ point: ChartPointModel?,
     into result: inout [ChartPointModel]
@@ -336,6 +398,11 @@ func insertIfMissing(
 }
 
 /// 在有序数组或指定索引区间内二分查找第一个 X 大于等于目标值的位置，无匹配时返回区间上界。
+/// - Parameters:
+///   - x: 用于在有序点集中查找的数据 X 值。
+///   - points: 按 X 升序排列、用于本次计算的点集。
+///   - indices: 在点数组中查找的半开索引区间。
+/// - Returns: 第一个 X 大于或等于目标的索引，未找到时为搜索上界。
 func lowerBoundIndex(
     for x: CGFloat, in points: [ChartPointModel], within indices: Range<Int>? = nil
 ) -> Int {
@@ -353,6 +420,10 @@ func lowerBoundIndex(
 }
 
 /// 在有序数组中二分查找首个 X 严格大于目标值的位置，无匹配时返回 endIndex。
+/// - Parameters:
+///   - x: 用于在有序点集中查找的数据 X 值。
+///   - points: 按 X 升序排列、用于本次计算的点集。
+/// - Returns: 第一个 X 严格大于目标的索引，未找到时为数组 endIndex。
 func upperBoundIndex(for x: CGFloat, in points: [ChartPointModel]) -> Int {
     var lower = 0
     var upper = points.count

@@ -21,7 +21,10 @@ import UIKit
 
 //提供给oc 定义样式
 public extension ChartModel{
-    /// 利用传入的原始点与图表类型创建预设模型。氡浓度预设的默认阈值为 75 和 150。
+    /// 利用传入的原始点与图表类型创建预设模型。氡浓度预设的默认阈值为 30 和 98。
+    /// - Parameters:
+    ///   - points: 传入的原始图表点，视图加载时按 X 排序。
+    ///   - type: 应用的图表预设类型。
     @objc convenience init(points:[ChartPoint],type:XSChartType) {
         self.init(points: points, type: type, minThreshold: 30, maxThreshold: 98)
     }
@@ -58,6 +61,9 @@ public extension ChartModel{
     }
 
     /// 就地应用氡浓度预设。两个阈值确定参考线、三个描边色带和 Y 轴自适应必须覆盖的区间。
+    /// - Parameters:
+    ///   - minThreshold: 氡浓度低阈值，同时约束 Y 轴自适应范围。
+    ///   - maxThreshold: 氡浓度高阈值，同时约束 Y 轴自适应范围。
     private func setupRadonStyle(minThreshold: Double, maxThreshold: Double) {
 
         chartContentInsert = .init(top: 8, left: 40, bottom: 60, right: 40)
@@ -99,6 +105,13 @@ public extension ChartModel{
         xAxisCenterCrossLineStyle = .dashLine(width: 1, color: .red, lengths: [4,2])
         doubleTapBehavior = .zoomIn
         maximumXRange = 3600*24*180
+        dateModeWidthRanges = [
+            (.hour, 0..<0),
+            (.day, 0..<3600*24*2.0),
+            (.week, 3600*24*2.0..<3600*24*20.0),
+            (.month, 3600*24*20.0..<3600*24*100.0),
+            (.year, 3600*24*100.0..<3600*24*365.0)
+        ]
     }
 
     /// 就地应用温度预设。使用带边距的可视 Y 范围、蓝色曲线色带和自适应日期刻度。

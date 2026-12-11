@@ -9,29 +9,88 @@ import UIKit
 
 @objc public protocol LineChartViewDelegate:NSObjectProtocol{
     /// 首次绘制及日期模式变化时，报告当前 mode。
+    /// - Parameters:
+    ///   - chartView: 发起调用的图表视图。
+    ///   - mode: 要处理的日期档位。
     @objc optional func lineChartViewDateModeChanged(chartView:LineChartView,mode:DateMode)
     /// 首次绘制及范围变化时，报告实际的窗口 X 范围。时间图使用 Unix 秒，范围可包含中线留白。
+    /// - Parameters:
+    ///   - chartView: 发起调用的图表视图。
+    ///   - min: 窗口左端的数据 X 值，时间图使用 Unix 秒。
+    ///   - max: 窗口右端的数据 X 值，时间图使用 Unix 秒。
     @objc optional func lineChartViewXRangeChanged(chartView:LineChartView,min:Double,max:Double)
     /// 用户交互改变窗口范围时即时触发，供调用方同步其他图表。
+    /// - Parameters:
+    ///   - chartView: 发起调用的图表视图。
+    ///   - min: 窗口左端的数据 X 值，时间图使用 Unix 秒。
+    ///   - max: 窗口右端的数据 X 值，时间图使用 Unix 秒。
     @objc optional func lineChartViewXRangeChangedByUserInteraction(chartView:LineChartView,min:Double,max:Double)
     /// 首次绘制及范围变化时，报告应用固定或自适应策略后的 Y 轴边界。
+    /// - Parameters:
+    ///   - chartView: 发起调用的图表视图。
+    ///   - min: 最小数据 Y 值，单位与数据源一致。
+    ///   - max: 最大数据 Y 值，单位与数据源一致。
     @objc optional func lineChartViewYRangeChanged(chartView:LineChartView,min:Double,max:Double)
     /// 为数据 Y 值指定的水平参考线返回富文本，color 和 font 是配置提供的默认样式。
+    /// - Parameters:
+    ///   - chartView: 发起调用的图表视图。
+    ///   - y: 参考线所在的数据 Y 值。
+    ///   - color: 由当前标签样式提供的默认文字颜色。
+    ///   - font: 由当前标签样式提供的默认字体。
+    /// - Returns: 绘制在水平参考线旁的标签富文本。
     @objc optional func lineChartViewHLineFormatAttributeStr(chartView:LineChartView,y:Double,color:UIColor,font:UIFont)->NSAttributedString
     /// 格式化当前绘制点的最小和最大 Y 值。返回富文本的实际尺寸用于标签避让。
+    /// - Parameters:
+    ///   - chartView: 发起调用的图表视图。
+    ///   - min: 最小数据 Y 值，单位与数据源一致。
+    ///   - max: 最大数据 Y 值，单位与数据源一致。
+    ///   - color: 由当前标签样式提供的默认文字颜色。
+    ///   - font: 由当前标签样式提供的默认字体。
+    /// - Returns: 最大值和最小值各自的标签富文本。
     @objc optional func lineChartViewRightAxisDataMaxMinFormatStr(chartView:LineChartView,min:Double,max:Double,color:UIColor,font:UIFont)->MaxMinAttrModel
     /// 格式化当前窗口原始普通点的平均 Y 值，value 使用数据源的 Y 轴单位。
+    /// - Parameters:
+    ///   - chartView: 发起调用的图表视图。
+    ///   - value: 可视窗口内普通原始点的平均 Y 值。
+    ///   - color: 由当前标签样式提供的默认文字颜色。
+    ///   - font: 由当前标签样式提供的默认字体。
+    /// - Returns: 绘制于右轴旁的平均值标签富文本。
     @objc optional func lineChartViewRightAxisDataAverageFormatStr(chartView:LineChartView,value:Double,color:UIColor,font:UIFont)->NSAttributedString
     /// 格式化给定轴方向和数据刻度值的富文本，返回 nil 时使用默认内容。
+    /// - Parameters:
+    ///   - chartView: 发起调用的图表视图。
+    ///   - direction: 生成标签的坐标轴方向。
+    ///   - value: 用于当前计算或标签格式化的轴数据值。
+    ///   - color: 由当前标签样式提供的默认文字颜色。
+    ///   - font: 由当前标签样式提供的默认字体。
+    /// - Returns: 自定义轴标签富文本，返回 nil 时使用默认标签。
     @objc optional func lineChartViewAxisGraduationFormatStr(chartView:LineChartView,direction:AxisDirection,value:Double,color:UIColor,font:UIFont)->NSAttributedString?
     /// 格式化底部窗口端点的标签。时间图的 x 为 Unix 秒，颜色和字体取自标签样式。
+    /// - Parameters:
+    ///   - chartView: 发起调用的图表视图。
+    ///   - x: 需要格式化的数据 X 值，时间图使用 Unix 秒。
+    ///   - color: 由当前标签样式提供的默认文字颜色。
+    ///   - font: 由当前标签样式提供的默认字体。
+    /// - Returns: 窗口端点标签的富文本。
     @objc optional func lineChartViewBottomAxisMaxMinFormatStr(chartView:LineChartView,x:Double,color:UIColor,font:UIFont)->NSAttributedString
     /// 格式化底部浮动日期或年份。x 为该日或该年的起始 Unix 秒，返回 nil 时使用默认富文本。
+    /// - Parameters:
+    ///   - chartView: 发起调用的图表视图。
+    ///   - x: 标签所在的日期或年份起点，使用 Unix 秒。
+    ///   - mode: 要处理的日期档位。
+    ///   - color: 由当前标签样式提供的默认文字颜色。
+    ///   - font: 由当前标签样式提供的默认字体。
+    /// - Returns: 自定义浮动日期或年份富文本，返回 nil 时使用默认标签。
     @objc optional func lineChartViewBottomAxisFlowDateFormatStr(
         chartView: LineChartView, x: Double, mode: DateMode, color: UIColor, font: UIFont
     ) -> NSAttributedString?
 
     /// 按给定窗口的起止 X 值生成日期刻度及日期模板。未实现或返回 nil 时使用默认刻度。
+    /// - Parameters:
+    ///   - chartView: 发起调用的图表视图。
+    ///   - minX: 窗口左端的 Unix 秒值。
+    ///   - maxX: 窗口右端的 Unix 秒值。
+    /// - Returns: 自定义日期刻度及日期格式，返回 nil 时使用默认刻度。
     @objc optional func lineChartViewDateAdaptStamps(chartView:LineChartView,minX:Double,maxX:Double)->DateAdaptStampsModel?
 
     /// 为普通详情框和中线气泡提供 X、Y 富文本及可选图标。
@@ -98,14 +157,21 @@ import UIKit
     }
 
     private struct XRangeTransition {
+        /// 动画开始时的可视窗口边界，时间图使用 Unix 秒。
         let start: (min: CGFloat, max: CGFloat)
+        /// 动画结束时精确写入的窗口边界，时间图使用 Unix 秒。
         let target: (min: CGFloat, max: CGFloat)
+        /// 动画开始的单调时钟时间，与显示链路时间戳处于同一时基。
         let startTime: CFTimeInterval
+        /// 动画持续时间，单位为秒。
         let duration: CFTimeInterval
+        /// 是否将动画引起的范围变化发送给交互代理。
         let isUserInteraction: Bool
+        /// 区分日期切换、双击和吸附，决定末帧的后续处理。
         let kind: XRangeTransitionKind
     }
 
+    /// 正在进行惯性或 X 轴过渡时为 true，用于处理触摸中断。
     private var hasHorizontalMotion: Bool {
         rangeTransitionDisplayLink != nil || decelerationDisplayLink != nil
     }
@@ -115,6 +181,9 @@ import UIKit
     // MARK: - Lifecycle and Rendering
 
     /// 图层绘制入口。先更新当前窗口的派生数据，再把图层、当前 CGContext 和模型交给绘制器。
+    /// - Parameters:
+    ///   - layer: 承载图表绘制结果的图层，其 bounds 用于坐标换算。
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     public override func draw(_ layer: CALayer, in ctx: CGContext) {
         super.draw(layer, in: ctx)
         dealModels()
@@ -122,11 +191,16 @@ import UIKit
     }
 
     /// 保留 UIView 的矩形绘制入口，图表内容由图层绘制回调准备并渲染。
+    /// - Parameters:
+    ///   - rect: UIKit 请求重绘的视图矩形。
     public override func draw(_ rect: CGRect) {
         super.draw(rect)
     }
 
     /// 触摸开始时停止惯性或吸附，并记录中线模式是否需在轻点确认后重新吸附。
+    /// - Parameters:
+    ///   - touches: 本次开始接触图表的触摸点集合。
+    ///   - event: UIKit 传入的触摸事件，可能为空。
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         shouldSnapAfterTap = chartModel.hasCenterCrossLine && hasHorizontalMotion
         stopHorizontalMotion()
@@ -134,6 +208,8 @@ import UIKit
     }
 
     /// 使用给定 frame 初始化视图，并安装点击、拖动和捏合手势。
+    /// - Parameters:
+    ///   - frame: 图表视图在父视图中的初始矩形，单位为点。
     public override init(frame: CGRect) {
         super.init(frame: frame)
         clipsToBounds = false
@@ -143,6 +219,8 @@ import UIKit
     }
 
     /// 归档或 Storyboard 初始化入口。当前实现会触发 fatalError，应使用 init(frame:)。
+    /// - Parameters:
+    ///   - coder: Storyboard 或归档传入的解码器。当前视图只支持通过 init(frame:) 构建。
     public required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
@@ -152,7 +230,10 @@ import UIKit
         stopHorizontalMotion()
     }
 
-    /// 本视图的拖动识别器在横向速度绝对值大于纵向时才开始识别，其他识别器直接放行。
+    /// 本视图只识别横向为主的拖动。双击还要求启用双击行为且绘图区有效，其余手势允许开始。
+    /// - Parameters:
+    ///   - gestureRecognizer: 发起代理询问的手势识别器。
+    /// - Returns: 允许当前手势开始时为 true。
     public override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if let tap = gestureRecognizer as? UITapGestureRecognizer, tap.view === self, tap.numberOfTapsRequired == 2 {
             return chartModel.doubleTapBehavior != .none && hasValidPlotSize
@@ -166,6 +247,10 @@ import UIKit
     }
 
     /// 仅启用双击时让单击等候双击识别，普通单击可继续立即响应。
+    /// - Parameters:
+    ///   - gestureRecognizer: 可能需要等待的手势识别器。
+    ///   - otherGestureRecognizer: 可能需要先判定失败的手势识别器。
+    /// - Returns: 启用双击且前者是单击、后者是双击时为 true。
     public func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer,
         shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer
@@ -255,17 +340,27 @@ extension LineChartView {
     }
 
     /// 应用手势或运动产生的 X 范围，变化时额外通知交互代理。
+    /// - Parameters:
+    ///   - min: 窗口左端的数据 X 值，时间图使用 Unix 秒。
+    ///   - max: 窗口右端的数据 X 值，时间图使用 Unix 秒。
     private func changeXRangeByUserInteraction(min: Double, max: Double) {
         updateXRange(min: min, max: max, isUserInteraction: true)
     }
 
     /// 裁剪请求范围后写回模型，实际变化时请求重绘并回调，最后按窗口跨度检查日期模式。
+    /// - Parameters:
+    ///   - min: 窗口左端的数据 X 值，时间图使用 Unix 秒。
+    ///   - max: 窗口右端的数据 X 值，时间图使用 Unix 秒。
+    ///   - isUserInteraction: 是否将范围变化额外发送给用户交互代理。
     private func updateXRange(min: Double, max: Double, isUserInteraction: Bool) {
         let changed = chartModel.updateVisibleXRange(min: min, max: max)
         handleXRangeUpdate(changed: changed, isUserInteraction: isUserInteraction)
     }
 
     /// 对已写入模型的窗口统一处理刷新、通知和日期模式检查。
+    /// - Parameters:
+    ///   - changed: 模型中的可视窗口是否实际改变。
+    ///   - isUserInteraction: 是否将范围变化额外发送给用户交互代理。
     private func handleXRangeUpdate(changed: Bool, isUserInteraction: Bool) {
         if changed {
             refreshAfterXRangeChange(isUserInteraction: isUserInteraction)
@@ -274,6 +369,8 @@ extension LineChartView {
     }
 
     /// 请求重绘，并即时通知由交互产生的窗口变化。
+    /// - Parameters:
+    ///   - isUserInteraction: 是否将范围变化额外发送给用户交互代理。
     private func refreshAfterXRangeChange(isUserInteraction: Bool) {
         setNeedsDisplay()
         guard isUserInteraction else { return }
@@ -284,11 +381,16 @@ extension LineChartView {
         )
     }
     /// 切换日期模式。中线模式保持当前中线的 X 值，普通模式保持右端 X 值。
+    /// - Parameters:
+    ///   - mode: 要处理的日期档位。
     public func changeDateMode(mode: DateMode) {
         changeDateMode(mode: mode, isUserInteraction: false)
     }
 
     /// 从日期选择控件调用时，可将过渡中的 X 范围同时发送给交互代理。
+    /// - Parameters:
+    ///   - mode: 要处理的日期档位。
+    ///   - isUserInteraction: 是否将范围变化额外发送给用户交互代理。
     public func changeDateMode(mode: DateMode, isUserInteraction: Bool) {
         let target = chartModel.dateModeXRange(mode)
         chartModel.dateMode = mode
@@ -313,6 +415,8 @@ extension LineChartView {
     }
 
     /// 把双击位置交给模型，按结果刷新并通知 X 范围和日期模式代理。
+    /// - Parameters:
+    ///   - gesture: 已识别的轻点手势，用于读取手指在图表中的位置。
     @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
         guard chartModel.doubleTapBehavior != .none, hasValidPlotSize else { return }
         shouldSnapAfterTap = false
@@ -324,6 +428,8 @@ extension LineChartView {
         startRangeTransition(to: target.range, isUserInteraction: true, kind: .doubleTap)
     }
     /// 单击切换中线气泡。普通模式优先关闭被命中的详情，否则选择最近绘制点。
+    /// - Parameters:
+    ///   - gesture: 已识别的轻点手势，用于读取手指在图表中的位置。
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
         let interruptedMotion = shouldSnapAfterTap || hasHorizontalMotion
         shouldSnapAfterTap = false
@@ -340,6 +446,9 @@ extension LineChartView {
     }
 
     /// 点击命中可见详情时清除原始点样式并重绘。返回 true 表示点击已处理。
+    /// - Parameters:
+    ///   - location: 手势在图表视图坐标系中的位置。
+    /// - Returns: 本次轻点已用于关闭详情时为 true。
     private func dismissTooltipIfNeeded(at location: CGPoint) -> Bool {
         guard let item = chartModel.markedPointToDraw, case .circleWithBox = item.style,
               tooltipFrame(item).contains(location) else { return false }
@@ -349,6 +458,8 @@ extension LineChartView {
     }
 
     /// 将触点换算成数据 X，交给模型处理选中状态并刷新显示。
+    /// - Parameters:
+    ///   - location: 手势在图表视图坐标系中的位置。
     private func selectNearestItem(at location: CGPoint) {
         let position = horizontalPositionInPlot(at: location.x)
         let fraction = position.offset / position.width
@@ -357,6 +468,9 @@ extension LineChartView {
     }
 
     /// 以详情框中心与已保存尺寸构建命中区域，返回视图坐标中的矩形。
+    /// - Parameters:
+    ///   - item: 当前选中的绘制点或 Gap 标记，包含详情样式及位置。
+    /// - Returns: 普通详情框在图表视图坐标系中的矩形。
     private func tooltipFrame(_ item: ChartPointModel) -> CGRect {
         let center = drawer.deteminItemDetailCenter(item: item)
         return CGRect(
@@ -396,6 +510,10 @@ extension LineChartView {
     }
 
     /// 以模型配置的时长推进固定窗口过渡。视图未显示或时长为 0 时立即应用。
+    /// - Parameters:
+    ///   - target: 过渡结束时应精确写入的左右数据 X 值。
+    ///   - isUserInteraction: 是否将范围变化额外发送给用户交互代理。
+    ///   - kind: 过渡类型，区分日期切换、双击缩放和中线吸附。
     private func startRangeTransition(
         to target: (min: CGFloat, max: CGFloat), isUserInteraction: Bool, kind: XRangeTransitionKind = .dateMode
     ) {
@@ -429,6 +547,8 @@ extension LineChartView {
     }
 
     /// 固定过渡使用三次缓出，最后一帧精确写入目标窗口。
+    /// - Parameters:
+    ///   - displayLink: 触发本帧的显示链路，提供时间戳并用于核对当前动画。
     @objc private func handleRangeTransitionTick(_ displayLink: CADisplayLink) {
         guard displayLink === rangeTransitionDisplayLink, let transition = rangeTransition else { return }
         guard transition.kind != .centerSnap || chartModel.hasCenterCrossLine else {
@@ -450,6 +570,10 @@ extension LineChartView {
     }
 
     /// 吸附沿用手势的边界处理和日期推断。其他过渡直接采用模型算出的目标轨迹。
+    /// - Parameters:
+    ///   - range: 待处理的窗口两端数据 X 值。
+    ///   - isUserInteraction: 是否将范围变化额外发送给用户交互代理。
+    ///   - kind: 过渡类型，区分日期切换、双击缩放和中线吸附。
     private func applyTransitionRange(
         _ range: (min: CGFloat, max: CGFloat), isUserInteraction: Bool, kind: XRangeTransitionKind
     ) {
@@ -476,6 +600,8 @@ extension LineChartView {
         self.isUserInteractionEnabled = true
     }
     /// 按手势状态分发拖动处理。正常结束可启动惯性或吸附，取消与失败时只清理状态。
+    /// - Parameters:
+    ///   - gesture: 当前 UIKit 手势识别器，提供状态和本次手势的数据。
     @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
         switch gesture.state {
         case .began:
@@ -493,6 +619,8 @@ extension LineChartView {
     }
 
     /// 停止已有的水平动画，并按起始触点是否命中普通模式下的详情，决定此次拖动的用途。
+    /// - Parameters:
+    ///   - gesture: 拖动手势，用于读取触点或本次位移。
     private func beginPan(_ gesture: UIPanGestureRecognizer) {
         shouldSnapAfterTap = false
         stopHorizontalMotion()
@@ -505,6 +633,8 @@ extension LineChartView {
     }
 
     /// 详情拖动时更新选点。窗口平移时将横向手势增量换为数据位移，并清零已使用的增量。
+    /// - Parameters:
+    ///   - gesture: 拖动手势，用于读取触点或本次位移。
     private func changePan(_ gesture: UIPanGestureRecognizer) {
         guard !isLabelPaning else {
             selectNearestItem(at: gesture.location(in: self))
@@ -516,6 +646,8 @@ extension LineChartView {
     }
 
     /// 清除详情拖动标记。若结束的是窗口平移，则以松手速度决定惯性或吸附。
+    /// - Parameters:
+    ///   - gesture: 结束的拖动手势，用于读取离手时的水平速度。
     private func endPan(_ gesture: UIPanGestureRecognizer) {
         let wasPanningLabel = isLabelPaning
         isLabelPaning = false
@@ -535,6 +667,8 @@ extension LineChartView {
     }
 
     /// 捏合正常结束时清理缩放并尝试吸附，取消或失败只清理缩放状态和缓存。
+    /// - Parameters:
+    ///   - gesture: 当前 UIKit 手势识别器，提供状态和本次手势的数据。
     @objc private func handlePinch(_ gesture: UIPinchGestureRecognizer) {
         switch gesture.state {
         case .began:
@@ -552,6 +686,8 @@ extension LineChartView {
     }
 
     /// 停止水平运动，记录起始触点和 X 范围，开启捏合期间的缓存复用规则。
+    /// - Parameters:
+    ///   - gesture: 刚开始的捏合手势，用于记录初始触点及窗口。
     private func beginPinch(_ gesture: UIPinchGestureRecognizer) {
         shouldSnapAfterTap = false
         stopHorizontalMotion()
@@ -560,6 +696,8 @@ extension LineChartView {
     }
 
     /// 使用手势缩放比例的倒数，以初始触点为锚计算窗口，再应用跨度限制和范围边界。
+    /// - Parameters:
+    ///   - gesture: 正在变化的捏合手势，scale 是相对开始时的倍率。
     private func changePinch(_ gesture: UIPinchGestureRecognizer) {
         let initial = (min: pinchStart.minX, max: pinchStart.maxX)
         let position = horizontalPositionInPlot(at: pinchStart.location.x)
@@ -582,12 +720,17 @@ extension LineChartView {
     }
 
     /// 返回触点距绘图区左边缘的水平距离与绘图区宽度，两者都以视图点为单位。
+    /// - Parameters:
+    ///   - x: 绘图坐标中的 X 值，单位为点。
+    /// - Returns: 相对绘图区左端的水平偏移以及绘图区宽度，单位为点。
     private func horizontalPositionInPlot(at x: CGFloat) -> (offset: CGFloat, width: CGFloat) {
         let insets = chartModel.chartContentInsert
         return (x - insets.left, bounds.width - insets.left - insets.right)
     }
 
     /// 按图层总宽度求位移比例，再由模型换算为数据 X 偏移。图层宽度不大于零时返回 0。
+    /// - Parameters:
+    ///   - translationX: 视图坐标中的水平平移量，单位为点。
     private func dataOffsetFromViewTranslation(_ translationX: CGFloat) -> Double {
         let width = layer.bounds.width
         guard width > 0 else { return 0 }
@@ -595,6 +738,9 @@ extension LineChartView {
     }
 
     /// 由模型应用平移，通知范围变化并返回是否可继续惯性滑动。
+    /// - Parameters:
+    ///   - dataOffset: 本帧的水平数据位移，正值使窗口向较小的 X 移动。
+    /// - Returns: 未触边时为 true，惯性可继续。
     @discardableResult
     private func shiftVisibleRange(by dataOffset: Double) -> Bool {
         guard let result = chartModel.translateVisibleXRange(by: dataOffset) else { return false }
@@ -603,6 +749,8 @@ extension LineChartView {
     }
 
     /// 惯性开启且离手速度绝对值超过启动阈值时开始逐帧减速，其余情况直接尝试中线吸附。
+    /// - Parameters:
+    ///   - velocityX: 横向初始速度，单位为屏幕点每秒。
     private func startDeceleration(with velocityX: CGFloat) {
         stopHorizontalMotion()
         guard chartModel.enableDeceleration, abs(velocityX) > decelerationStartVelocityThreshold else {
@@ -627,6 +775,8 @@ extension LineChartView {
     }
 
     /// 按 UIScrollView 的减速率更新惯性。碰到边界或不足停止速度时转入吸附。
+    /// - Parameters:
+    ///   - displayLink: 触发本帧的显示链路，提供时间戳并用于核对当前动画。
     @objc private func handleDecelerationTick(_ displayLink: CADisplayLink) {
         if lastDecelerationTimestamp == 0 {
             lastDecelerationTimestamp = displayLink.timestamp

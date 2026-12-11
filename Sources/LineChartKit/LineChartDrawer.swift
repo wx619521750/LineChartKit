@@ -24,11 +24,17 @@ class LineChartDrawer {
     // MARK: - Lifecycle and Drawing Pipeline
 
     /// 绑定持有该绘制器的图表视图。传入的视图需要在绘制器使用期间保持有效。
+    /// - Parameters:
+    ///   - chartView: 发起调用的图表视图。
     init(chartView: LineChartView) {
         self.chartView = chartView
     }
     /// 绘制一帧完整的图表。保存 layer 和 chartModel 供各步骤读取，ctx 由调用方提供并随本轮绘制传递。
     /// 绘制顺序为轴线、曲线、空白区、标签、参考线和选中点，后画的内容叠在前者上面。
+    /// - Parameters:
+    ///   - layer: 承载图表绘制结果的图层，其 bounds 用于坐标换算。
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
+    ///   - chartModel: 本帧使用的图表数据和样式配置。
     func draw(
         layer: CALayer,
         ctx: CGContext,
@@ -55,6 +61,8 @@ class LineChartDrawer {
 extension LineChartDrawer {
 
     /// 根据模型绘制四条边缘轴线。全宽或全高开关只调整轴线的延伸范围，每条轴线独立应用颜色、线宽和虚线样式。
+    /// - Parameters:
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     func drawAxis(ctx: CGContext) {
         ctx.saveGState()
         switch chartModel.topAxisLineStyle {
@@ -185,6 +193,9 @@ extension LineChartDrawer {
     /// 用同一套曲线几何绘制填充、阴影与描边，内容区和 Gap 参与裁剪。
     /// 色带为空时用默认线色。色带全为纯色时分带描边，否则以描边轮廓裁剪渐变。
     /// 返回同一条描边路径，供中线圆点求交。
+    /// - Parameters:
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
+    /// - Returns: 绘制使用的曲线路径，未生成可用曲线时为 nil。
     private func drawLine(ctx: CGContext) -> CGPath? {
         guard !chartModel.lineModel.pointsShouldDraw.isEmpty else { return nil }
         ctx.saveGState()
@@ -289,6 +300,11 @@ extension LineChartDrawer {
     }
 
     /// 沿曲线路径单独描画阴影，避免后续渐变描边的裁剪遮掉阴影。lineWidth 以点为单位，方法结束时恢复图形状态。
+    /// - Parameters:
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
+    ///   - path: 要描边的曲线路径。
+    ///   - lineWidth: 描边线宽，单位为点。
+    ///   - shadow: 曲线阴影的颜色、偏移和模糊配置。
     private func drawDataLineShadow(
         ctx: CGContext,
         path: CGPath,
@@ -337,6 +353,12 @@ extension LineChartDrawer {
     }
 
     /// 将一段连续的屏幕坐标追加到描边和面积路径。首尾连至 bottomY 形成下方填充区域。空段或单点段不形成面积并返回 false。
+    /// - Parameters:
+    ///   - points: 曲线段内按 X 排列的屏幕点，顺序与实际绘制方向一致。
+    ///   - linePath: 原地追加线段的描边路径。
+    ///   - areaPath: 原地追加同一线段的填充轮廓路径。
+    ///   - bottomY: 图表内容区底边在绘图坐标中的 Y 值。
+    /// - Returns: 是否向填充路径加入了可闭合的区域。
     @discardableResult
     private func appendDataSegment(
         _ points: [CGPoint],
@@ -357,6 +379,10 @@ extension LineChartDrawer {
     }
 
     /// 根据曲线样式选择直线、普通贝塞尔、单调三次或 Catmull–Rom 算法，并将结果同时追加至两条路径。
+    /// - Parameters:
+    ///   - points: 曲线段内按 X 排列的屏幕点，顺序与实际绘制方向一致。
+    ///   - linePath: 原地追加线段的描边路径。
+    ///   - areaPath: 原地追加同一线段的填充轮廓路径。
     private func appendStyledPath(
         _ points: [CGPoint],
         linePath: CGMutablePath,
@@ -385,6 +411,10 @@ extension LineChartDrawer {
     }
 
     /// 从已经设定的路径起点开始，用直线连接其余屏幕点，并同步更新描边与面积路径。
+    /// - Parameters:
+    ///   - points: 曲线段内按 X 排列的屏幕点，顺序与实际绘制方向一致。
+    ///   - linePath: 原地追加线段的描边路径。
+    ///   - areaPath: 原地追加同一线段的填充轮廓路径。
     private func appendStraightPath(
         _ points: [CGPoint],
         linePath: CGMutablePath,
@@ -397,6 +427,10 @@ extension LineChartDrawer {
     }
 
     /// 为每对相邻屏幕点计算三次贝塞尔控制点。两控制点位于水平中点，Y 值分别取自各自端点。
+    /// - Parameters:
+    ///   - points: 曲线段内按 X 排列的屏幕点，顺序与实际绘制方向一致。
+    ///   - linePath: 原地追加线段的描边路径。
+    ///   - areaPath: 原地追加同一线段的填充轮廓路径。
     private func appendBezierPath(
         _ points: [CGPoint],
         linePath: CGMutablePath,
@@ -425,6 +459,11 @@ extension LineChartDrawer {
     }
 
     /// 用 controls 中每对控制点连接相邻屏幕点。controls 的第 i 项用于 points[i] 到 points[i + 1]。
+    /// - Parameters:
+    ///   - points: 曲线段内按 X 排列的屏幕点，顺序与实际绘制方向一致。
+    ///   - controls: 每两个相邻点之间的一对贝塞尔控制点，依次对应各线段。
+    ///   - linePath: 原地追加线段的描边路径。
+    ///   - areaPath: 原地追加同一线段的填充轮廓路径。
     private func appendControlledPath(
         _ points: [CGPoint],
         controls: [(control1: CGPoint, control2: CGPoint)],
@@ -455,6 +494,13 @@ extension LineChartDrawer {
     }
 
     /// 同步向描边与填充路径追加一个线段。水平距离小于阈值时追加直线，否则使用指定控制点添加三次贝塞尔段。
+    /// - Parameters:
+    ///   - startPoint: 线段起点的屏幕坐标。
+    ///   - endPoint: 线段终点的屏幕坐标。
+    ///   - control1: 三次贝塞尔曲线靠近起点的控制点。
+    ///   - control2: 三次贝塞尔曲线靠近终点的控制点。
+    ///   - linePath: 原地追加线段的描边路径。
+    ///   - areaPath: 原地追加同一线段的填充轮廓路径。
     private func appendCurveOrLine(
         from startPoint: CGPoint,
         to endPoint: CGPoint,
@@ -473,12 +519,19 @@ extension LineChartDrawer {
     }
 
     /// 检查屏幕 X 方向的绝对距离是否严格小于 bezierToLineMinDistance。阈值小于等于零时关闭直线退化。
+    /// - Parameters:
+    ///   - start: 线段起点的屏幕坐标。
+    ///   - end: 线段终点的屏幕坐标。
+    /// - Returns: 相邻屏幕点的水平距离低于阈值时为 true。
     private func shouldFallbackToStraightLine(from start: CGPoint, to end: CGPoint) -> Bool {
         let minimumDistance = chartModel.bezierToLineMinDistance
         return minimumDistance > 0 && abs(end.x - start.x) < minimumDistance
     }
 
     /// 从按 X 排列的屏幕点计算单调三次 Hermite 插值对应的贝塞尔控制点，避免曲线越过相邻端点的 Y 值范围。少于两点时返回空数组。
+    /// - Parameters:
+    ///   - points: 曲线段内按 X 排列的屏幕点，顺序与实际绘制方向一致。
+    /// - Returns: 相邻屏幕点之间各段的两枚控制点，顺序与原点序列一致。
     private func monotoneCubicControlPoints(
         _ points: [CGPoint]
     ) -> [(control1: CGPoint, control2: CGPoint)] {
@@ -525,6 +578,11 @@ extension LineChartDrawer {
 
     /// 原地更新内部控制切线。两侧斜率异号或任一为零时将切线归零。
     /// 其余用相邻区间长度作为权重求调和平均，计算权重时对区间长度设下限。
+    /// - Parameters:
+    ///   - tangents: 各数据点的切线值，内部点的值由方法原地更新。
+    ///   - intervals: 相邻点的屏幕 X 距离，一项对应一段。
+    ///   - slopes: 相邻线段的斜率，与 intervals 按索引对应。
+    ///   - minimumDistance: 计算切线权重使用的区间长度下限，避免过小的分母。
     private func updateInteriorTangents(
         _ tangents: inout [CGFloat],
         intervals: [CGFloat],
@@ -550,6 +608,9 @@ extension LineChartDrawer {
     }
 
     /// 将向心 Catmull–Rom 插值转换为每段的一对三次贝塞尔控制点。曲线首尾分别用线性外推的邻点补齐。
+    /// - Parameters:
+    ///   - points: 曲线段内按 X 排列的屏幕点，顺序与实际绘制方向一致。
+    /// - Returns: 相邻屏幕点之间各段的两枚控制点，顺序与原点序列一致。
     private func catmullRomControlPoints(
         _ points: [CGPoint]
     ) -> [(control1: CGPoint, control2: CGPoint)] {
@@ -616,6 +677,14 @@ extension LineChartDrawer {
     }
 
     /// 根据相邻三点及其递增的曲线参数计算当前点的切线向量。时间参数为插值参数，与数据的时间戳无关。
+    /// - Parameters:
+    ///   - previous: 上一个插值点的屏幕坐标。
+    ///   - current: 当前插值点的屏幕坐标。
+    ///   - next: 下一个插值点的屏幕坐标。
+    ///   - previousTime: 上一个点的向心插值参数。
+    ///   - currentTime: 当前点的向心插值参数。
+    ///   - nextTime: 下一个点的向心插值参数。
+    /// - Returns: 当前点的切线向量，分量对应屏幕 X、Y 方向。
     private func catmullRomTangent(
         previous: CGPoint,
         current: CGPoint,
@@ -642,12 +711,19 @@ extension LineChartDrawer {
     }
 
     /// 用屏幕欧氏距离的平方根计算向心 Catmull–Rom 的参数间隔。设最小值 0.0001，避免重合点造成零分母。
+    /// - Parameters:
+    ///   - start: 线段起点的屏幕坐标。
+    ///   - end: 线段终点的屏幕坐标。
     private func catmullRomParameterDistance(from start: CGPoint, to end: CGPoint) -> CGFloat {
         let distance = hypot(end.x - start.x, end.y - start.y)
         return max(sqrt(distance), 0.0001)
     }
 
     /// 用 areaPath 裁剪上下渐变，将各色带的 Y 边界换算成屏幕位置。色带之外不延伸颜色，绘制完成后恢复上下文。
+    /// - Parameters:
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
+    ///   - areaPath: 曲线下方填充区域的路径，使用绘图坐标。
+    ///   - colorRanges: 按数据 Y 区间配置的填充色带。
     private func drawLineBottomGradient(
         ctx: CGContext,
         areaPath: CGPath,
@@ -683,6 +759,8 @@ extension LineChartDrawer {
     }
 
     /// 逐个读取绘制点，在 Gap 标记处分段。结果省略 Gap 标记与空分段，保持其他点的原顺序。
+    /// - Parameters:
+    ///   - data: 用于本次处理的图表数据点，按数据 X 值排序。
     private func continuousDataSegments(_ data: [ChartPointModel]) -> [[ChartPointModel]] {
         var segments: [[ChartPointModel]] = []
         var current: [ChartPointModel] = []
@@ -719,6 +797,8 @@ extension LineChartDrawer {
     }
     
     /// 在可见 Gap 内画斜线底纹，区间两端按绘图区边界截取。截取后的宽度超过 10 点时加上纵排 GAP 文字。
+    /// - Parameters:
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     func drawEmptyArea(ctx: CGContext) {
         ctx.saveGState()
 
@@ -755,6 +835,10 @@ extension LineChartDrawer {
     }
     
     /// 以 spacing 为屏幕 Y 方向的步长，把贯穿 rect 宽度的 45 度斜线合并成一次描边。调用方负责将绘制限制在内容区内。
+    /// - Parameters:
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
+    ///   - rect: 限制斜线绘制范围的矩形，使用图层本地坐标。
+    ///   - spacing: 相邻斜线在绘图坐标中的间隔，单位为点。
     private func drawDiagonalLines(in ctx: CGContext, rect: CGRect, spacing: CGFloat) {
         ctx.setLineWidth(1)
         ctx.setStrokeColor(UIColor(red: 234/255.0, green: 234/255.0, blue: 234/255.0, alpha: 1.0).cgColor)
@@ -774,6 +858,8 @@ extension LineChartDrawer {
 extension LineChartDrawer {
 
     /// 在内容区绘制垂直参考线和中线，底轴下方另外绘制中线标记。
+    /// - Parameters:
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     func drawHVLine(ctx: CGContext) {
         for horizontalLine in chartModel.horizontalLines {
             drawHorizontalLine(horizontalLine, ctx: ctx)
@@ -790,6 +876,9 @@ extension LineChartDrawer {
     }
 
     /// 在内容区中央绘制垂直中线，圆角三角形的顶部贴在底轴下沿。
+    /// - Parameters:
+    ///   - contentRect: 绘图区在图层本地坐标中的矩形。
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func drawCenterCrossLine(in contentRect: CGRect, ctx: CGContext) {
         ctx.saveGState()
         defer { ctx.restoreGState() }
@@ -838,6 +927,9 @@ extension LineChartDrawer {
     }
 
     /// 取轴线或参考线的线宽。隐藏的线没有描边宽度。
+    /// - Parameters:
+    ///   - style: 包含实线、虚线或隐藏类型的线条样式。
+    /// - Returns: 线宽，单位为点。隐藏样式的线宽为 0。
     private func lineWidth(for style: LineStyle) -> CGFloat {
         switch style {
         case .line(let width, _), .dashLine(let width, _, _): return width
@@ -846,6 +938,9 @@ extension LineChartDrawer {
     }
 
     /// 将水平参考线的 Y 值换算为屏幕坐标，绘制线条；线条样式可见时再按配置处理标签。
+    /// - Parameters:
+    ///   - line: 水平参考线配置，包含数据 Y 值及线条和标签样式。
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func drawHorizontalLine(_ line: HorizontalLine, ctx: CGContext) {
         let point = ptPointFromPoint(point: .init(x: 0, y: line.y))
         guard drawHorizontalLineStroke(line, y: point.y, ctx: ctx) else { return }
@@ -853,6 +948,11 @@ extension LineChartDrawer {
     }
 
     /// 在屏幕 Y 上从绘图区左边缘描至右边缘。线型为 .none 时返回 false，调用方据此跳过标签。
+    /// - Parameters:
+    ///   - line: 水平参考线配置，包含数据 Y 值及线条和标签样式。
+    ///   - y: 绘图坐标中的 Y 值，单位为点。
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
+    /// - Returns: 实际画出参考线时为 true。
     @discardableResult
     private func drawHorizontalLineStroke(_ line: HorizontalLine, y: CGFloat, ctx: CGContext) -> Bool {
         ctx.saveGState()
@@ -865,6 +965,10 @@ extension LineChartDrawer {
     }
 
     /// 参考线 Y 位置落在内容区内时，按 .left 或 .right 样式选择标签的锚点、字体、颜色和偏移。
+    /// - Parameters:
+    ///   - line: 水平参考线配置，包含数据 Y 值及线条和标签样式。
+    ///   - point: 用于本次处理的屏幕坐标。
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func drawHorizontalLineLabel(
         _ line: HorizontalLine,
         point: CGPoint,
@@ -898,6 +1002,13 @@ extension LineChartDrawer {
     }
 
     /// 生成并绘制单个水平参考线标签。传入 x 和 anchor 决定横向位置，纵向位置采用首尾参考线的避让结果。
+    /// - Parameters:
+    ///   - line: 水平参考线配置，包含数据 Y 值及线条和标签样式。
+    ///   - x: 绘图坐标中的 X 值，单位为点。
+    ///   - anchor: 文字或文字背景相对锚点的对齐方式。
+    ///   - color: 此处采用的前景色，或提供给格式化代理的默认颜色。
+    ///   - font: 直接绘制文字或交给代理作为默认值的字体。
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func drawHorizontalLineLabel(
         _ line: HorizontalLine,
         x: CGFloat,
@@ -922,6 +1033,9 @@ extension LineChartDrawer {
     }
 
     /// 在垂直参考线对应的屏幕 X 位置画线，范围从内容区顶到底，外层上下文负责裁剪。
+    /// - Parameters:
+    ///   - line: 垂直参考线配置，包含数据 X 值及线型。
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func drawVerticalLine(_ line: VerticalLine, ctx: CGContext) {
         guard configureLineStyle(line.lineStyle, ctx: ctx) != nil else { return }
         let x = ptPointFromPoint(point: .init(x: line.x, y: 0)).x
@@ -931,6 +1045,10 @@ extension LineChartDrawer {
     }
 
     /// 将实线或虚线的线宽、颜色和线型写入 CGContext，并返回供后续绘制使用的颜色。.none 返回 nil。
+    /// - Parameters:
+    ///   - style: 包含实线、虚线或隐藏类型的线条样式。
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
+    /// - Returns: 用于描边的颜色。样式隐藏时返回 nil。
     private func configureLineStyle(_ style: LineStyle, ctx: CGContext) -> UIColor? {
         switch style {
         case .line(let width, let color):
@@ -954,6 +1072,9 @@ extension LineChartDrawer {
 extension LineChartDrawer {
 
     /// 中线模式在曲线路径交点画圆。普通模式从绘制列表取高亮点，按配置显示圆点和详情。
+    /// - Parameters:
+    ///   - linePath: 本帧实际绘制的曲线路径，nil 时无法查找中线交点。
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func drawSelection(on linePath: CGPath?, ctx: CGContext) {
         centerTooltipView?.isHidden = true
         if chartModel.hasCenterCrossLine {
@@ -969,6 +1090,9 @@ extension LineChartDrawer {
     }
 
     /// 在实际曲线交点绘制圆点，并读取用户打开的详情。Gap 内隐藏圆点和气泡。
+    /// - Parameters:
+    ///   - linePath: 折线描边路径，使用图层本地坐标。
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func drawCenterIntersection(on linePath: CGPath, ctx: CGContext) {
         let rect = chartContentRect
         guard rect.size.width > 0, rect.size.height > 0 else { return }
@@ -990,6 +1114,13 @@ extension LineChartDrawer {
     }
 
     /// 选中点样式统一决定圆点、普通详情框和浮层气泡的绘制方式。
+    /// - Parameters:
+    ///   - item: 选中的数据点或 Gap 标记，nil 时只按传入样式画交点。
+    ///   - point: 用于本次处理的屏幕坐标。
+    ///   - dataX: 选中位置对应的数据 X 值，时间图使用 Unix 秒。
+    ///   - dataY: 选中位置对应的数据 Y 值。
+    ///   - style: 选中点的显示方式，决定是否绘制圆点、详情框或气泡。
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func drawSelectedPoint(
         _ item: ChartPointModel?, at point: CGPoint, dataX: Double, dataY: Double,
         style: ChartPointModel.Style, ctx: CGContext
@@ -1027,6 +1158,9 @@ extension LineChartDrawer {
     }
 
     /// 判断屏幕点是否落在内容区的四条边界内，边界点也视为在内。
+    /// - Parameters:
+    ///   - point: 用于本次处理的屏幕坐标。
+    /// - Returns: 点在绘图区内或恰好落在边界上时为 true。
     private func isInsideChartContent(_ point: CGPoint) -> Bool {
         let rect = chartContentRect
         return point.x >= rect.origin.x &&
@@ -1036,6 +1170,14 @@ extension LineChartDrawer {
     }
 
     /// 绘制圆形标记并按需补画辅助虚线。命中色带时用色带上端颜色搭配白色边框。
+    /// - Parameters:
+    ///   - point: 用于本次处理的屏幕坐标。
+    ///   - dataY: 选中位置对应的数据 Y 值。
+    ///   - radius: 圆点的外半径，单位为点。
+    ///   - width: 圆点描边的线宽，单位为点。
+    ///   - defaultColor: 当前 Y 值没有匹配色带时使用的候选颜色。
+    ///   - showsGuide: 是否同时沿选中位置画竖向参考线。
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func drawSelectedDataIndicator(
         point: CGPoint,
         dataY: Double,
@@ -1068,6 +1210,13 @@ extension LineChartDrawer {
     }
 
     /// 在屏幕坐标 point 绘制选中圆点的外圈和内圈，半径与边框宽度均使用点。
+    /// - Parameters:
+    ///   - point: 用于本次处理的屏幕坐标。
+    ///   - radius: 圆点的外半径，单位为点。
+    ///   - width: 圆点描边的线宽，单位为点。
+    ///   - strokeColor: 圆点边框的描边颜色。
+    ///   - fillColor: 圆点内部填充色。
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func drawSelectionCircle(
         point: CGPoint,
         radius: CGFloat,
@@ -1095,6 +1244,10 @@ extension LineChartDrawer {
     }
 
     /// 从屏幕 X 位置沿绘图区顶底画一条选中点的垂直虚线，颜色由选中样式或色带决定。
+    /// - Parameters:
+    ///   - x: 选中圆点的屏幕 X 值，单位为点。
+    ///   - color: 此处采用的前景色，或提供给格式化代理的默认颜色。
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func drawSelectionGuideLine(atX x: CGFloat, color: UIColor, ctx: CGContext) {
         ctx.setStrokeColor(color.cgColor)
         ctx.setLineWidth(1)
@@ -1105,6 +1258,9 @@ extension LineChartDrawer {
     }
 
     /// 优先读取代理格式化的 X、Y 富文本，其次生成默认详情。按文字调整 detailSize 后重新定位并绘制背景及文字。
+    /// - Parameters:
+    ///   - item: 当前选中的绘制点或 Gap 标记，包含详情样式及位置。
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func drawDataTooltip(item: ChartPointModel, ctx: CGContext) {
         let detail = selectionDetail(
             x: item.x, y: item.y, font: item.detailFont, color: item.detailColor, timeColor: item.detailColor
@@ -1117,6 +1273,13 @@ extension LineChartDrawer {
     }
 
     /// 普通详情和中线气泡共用富文本代理，分别提供合适的默认前景色。
+    /// - Parameters:
+    ///   - x: 选中原始点或中线交点的数据 X 值，时间图使用 Unix 秒。
+    ///   - y: 选中原始点或中线交点的数据 Y 值。
+    ///   - font: 直接绘制文字或交给代理作为默认值的字体。
+    ///   - color: 此处采用的前景色，或提供给格式化代理的默认颜色。
+    ///   - timeColor: 未实现代理时，默认时间文字使用的颜色。
+    /// - Returns: 选中详情包含 X、Y 富文本及可选图标名。
     private func selectionDetail(x: Double, y: Double, font: UIFont, color: UIColor, timeColor: UIColor) -> ChartSelectionDetail {
         if let detail = chartView.delegate?.lineChartViewSelectionDetailText?(
             chartView: chartView, x: x, y: y, color: color, font: font
@@ -1136,6 +1299,10 @@ extension LineChartDrawer {
     }
 
     /// 优先使用工程内的图片资源，其次读取带默认前景色的 SF Symbol。
+    /// - Parameters:
+    ///   - imageName: 工程图片资源名称或 SF Symbol 名称，nil 表示无图标。
+    ///   - color: 此处采用的前景色，或提供给格式化代理的默认颜色。
+    /// - Returns: 图片资源或着色后的 SF Symbol，未找到时为 nil。
     private func selectionImage(named imageName: String?, color: UIColor) -> UIImage? {
         guard let imageName, !imageName.isEmpty,
               let image = UIImage(named: imageName) ?? UIImage(systemName: imageName)?.withTintColor(
@@ -1146,6 +1313,11 @@ extension LineChartDrawer {
     }
 
     /// 普通详情框仍将图标放在富文本内，按数值字体的字高限制附件尺寸。
+    /// - Parameters:
+    ///   - detail: 包含 X、Y 富文本及可选资源图标名的详情。
+    ///   - color: 此处采用的前景色，或提供给格式化代理的默认颜色。
+    ///   - font: 直接绘制文字或交给代理作为默认值的字体。
+    /// - Returns: 可直接绘制的数值富文本，存在有效图标时带附件。
     private func selectionValueText(_ detail: ChartSelectionDetail, color: UIColor, font: UIFont) -> NSAttributedString {
         guard let image = selectionImage(named: detail.imageName, color: color) else { return detail.yText }
 
@@ -1170,6 +1342,11 @@ extension LineChartDrawer {
     }
 
     /// 在透明画布上一次画完中线气泡的阴影、轮廓、图标和富文本。画布向外留出阴影空间。
+    /// - Parameters:
+    ///   - detail: 包含 X、Y 富文本及可选资源图标名的详情。
+    ///   - tip: 箭头尖端在图表坐标系中的位置，可位于图表边界外。
+    ///   - font: 直接绘制文字或交给代理作为默认值的字体。
+    ///   - color: 此处采用的前景色，或提供给格式化代理的默认颜色。
     private func drawCenterTooltip(_ detail: ChartSelectionDetail, at tip: CGPoint, font: UIFont, color: UIColor) {
         let horizontalPadding: CGFloat = 12
         let verticalPadding: CGFloat = 8
@@ -1238,6 +1415,10 @@ extension LineChartDrawer {
     }
 
     /// 使用一条轮廓绘制圆角背景和下方箭头，阴影沿同一轮廓绘制。
+    /// - Parameters:
+    ///   - bodySize: 气泡主体的宽高，单位为点，不含箭头。
+    ///   - tip: 箭头尖端在气泡自身坐标系中的位置。
+    /// - Returns: 气泡主体和箭头共用的闭合轮廓。
     private func centerTooltipPath(bodySize: CGSize, tip: CGPoint) -> CGPath {
         let right = bodySize.width
         let bodyHeight = bodySize.height
@@ -1262,6 +1443,10 @@ extension LineChartDrawer {
     }
 
     /// 在详情框中垂直排列两段富文本，Y 值在上、X 值在下，整体以 center 为中心。
+    /// - Parameters:
+    ///   - text: 详情框使用的 X、Y 两段富文本，Y 值显示在上方。
+    ///   - center: 背景或内容中心在绘图坐标中的位置。
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func drawDataTooltipText(_ text: SelectionText, center: CGPoint, ctx: CGContext) {
         let contentHeight = text.y.size().height + text.x.size().height
         let contentTop = center.y - contentHeight * 0.5
@@ -1280,6 +1465,9 @@ extension LineChartDrawer {
     }
 
     /// 用 Gap 标记的两端 X 值生成起止时间说明，并在对应的详情框中绘制。
+    /// - Parameters:
+    ///   - item: 当前选中的绘制点或 Gap 标记，包含详情样式及位置。
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func drawGapTooltip(item: ChartPointModel, ctx: CGContext) {
         let format = "yyyy/MM/dd HH:mm"
         let leftText = LineChartDateFormatter.string(from: item.gapLeft, format: format)
@@ -1302,6 +1490,9 @@ extension LineChartDrawer {
     }
     
     /// 将详情框优先放在数据点下方 10 点处，触及绘图区底边时改放上方。横向位置按当前 detailSize 向内容区内调整。
+    /// - Parameters:
+    ///   - item: 当前选中的绘制点或 Gap 标记，包含详情样式及位置。
+    /// - Returns: 详情框的中心点，使用图层本地坐标。
     func deteminItemDetailCenter(item:ChartPointModel)->CGPoint{
         let point = ptPointFromPoint(point: .init(x: item.x, y: item.y))
         let yOffset:CGFloat = 10
@@ -1321,6 +1512,9 @@ extension LineChartDrawer {
     }
     
     /// 以各段富文本宽度的最大值和高度的总和计算详情框尺寸，并为宽高各加 12 点。
+    /// - Parameters:
+    ///   - strs: 准备在详情框中逐行绘制的富文本。
+    /// - Returns: 容纳富文本和背景留白所需的尺寸，单位为点。
     func deteminItemDetaiFrameSize(strs:[NSAttributedString])->CGSize{
         var height:CGFloat = 0
         var width:CGFloat = 0
@@ -1338,6 +1532,8 @@ extension LineChartDrawer {
 extension LineChartDrawer {
 
     /// 根据样式绘制底部 X 轴和右侧 Y 轴的刻度标签及标线。轴的端点标签另行处理。
+    /// - Parameters:
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     func drawAxisLable(ctx: CGContext) {
         ctx.saveGState()
         defer { ctx.restoreGState() }
@@ -1347,6 +1543,8 @@ extension LineChartDrawer {
     }
 
     /// 在底轴按当前刻度策略生成位置及文字，请求代理格式化后以刻度点为中心对齐，最后描画刻度路径。
+    /// - Parameters:
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func drawBottomAxisLabels(ctx: CGContext) {
         guard case .bottom(let color, let font, let offset) = chartModel.bottomAxisLabelStyel else { return }
         let labels = bottomAxisLabels()
@@ -1388,6 +1586,10 @@ extension LineChartDrawer {
     }
 
     /// 浮动标签按配置贴在所属区间的左侧或右侧，优先避让日期或年份边界。
+    /// - Parameters:
+    ///   - ticks: 本帧实际用于底轴标签的刻度数据 X 值。
+    ///   - labelBottom: 主刻度文字的底部 Y 坐标，用于定位下一行浮动标签。
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func drawBottomAxisFlowDate(ticks: [CGFloat], below labelBottom: CGFloat, ctx: CGContext) {
         let component: Calendar.Component
         switch chartModel.dateMode {
@@ -1492,6 +1694,10 @@ extension LineChartDrawer {
     }
 
     /// 在屏幕 x 上追加从底轴向内的标线。未指定长度时延伸至绘图区顶部，由调用方统一描边。
+    /// - Parameters:
+    ///   - x: 绘图坐标中的 X 值，单位为点。
+    ///   - bottomY: 图表内容区底边在绘图坐标中的 Y 值。
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func addBottomGraduation(atX x: CGFloat, bottomY: CGFloat, ctx: CGContext) {
         let configuration = configureGraduation(chartModel.bottomGraduationType, ctx: ctx)
         guard configuration.isVisible else { return }
@@ -1501,6 +1707,8 @@ extension LineChartDrawer {
     }
 
     /// 生成右侧 Y 轴的可见刻度值，根据标签样式选择内侧或外侧绘制，最后描画累计的刻度路径。
+    /// - Parameters:
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func drawRightAxisLabels(ctx: CGContext) {
         let steps = generateAxisSteps(
             min: chartModel.minY,
@@ -1519,6 +1727,12 @@ extension LineChartDrawer {
     }
 
     /// 将 steps 中的 Y 值映射到屏幕，标签从右边缘锚点向右展开。刻度线本身从右轴向内容区内延伸。
+    /// - Parameters:
+    ///   - steps: 要标注的右轴刻度数据 Y 值。
+    ///   - color: 此处采用的前景色，或提供给格式化代理的默认颜色。
+    ///   - font: 直接绘制文字或交给代理作为默认值的字体。
+    ///   - offset: 标签相对轴线的偏移量，单位为点，nil 时使用默认布局。
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func drawRightAxisOutsideLabels(
         _ steps: [CGFloat],
         color: UIColor,
@@ -1547,6 +1761,12 @@ extension LineChartDrawer {
     }
 
     /// 将右轴标签放在右侧锚点的左边。先给文字留出宽度和 4 点间距，再生成不会压到文字的刻度线。
+    /// - Parameters:
+    ///   - steps: 要标注的右轴刻度数据 Y 值。
+    ///   - color: 此处采用的前景色，或提供给格式化代理的默认颜色。
+    ///   - font: 直接绘制文字或交给代理作为默认值的字体。
+    ///   - offset: 标签相对轴线的偏移量，单位为点，nil 时使用默认布局。
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func drawRightAxisInsideLabels(
         _ steps: [CGFloat],
         color: UIColor,
@@ -1578,6 +1798,10 @@ extension LineChartDrawer {
     }
 
     /// 为外侧标签追加刻度线，从右轴起向左延伸。长度未设置时到达绘图区左边缘，由调用方统一描边。
+    /// - Parameters:
+    ///   - rightX: 右轴在图层本地坐标中的 X 值。
+    ///   - y: 绘图坐标中的 Y 值，单位为点。
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func addOutsideRightGraduation(rightX: CGFloat, y: CGFloat, ctx: CGContext) {
         let configuration = configureGraduation(chartModel.rightGraduationType, ctx: ctx)
         guard configuration.isVisible else { return }
@@ -1587,6 +1811,10 @@ extension LineChartDrawer {
     }
 
     /// 为内侧标签追加截止于 lineEndX 的刻度线。按长度向左推算起点，并限制在绘图区左边界内。
+    /// - Parameters:
+    ///   - lineEndX: 右轴内侧刻度线的截止 X 屏幕坐标。
+    ///   - y: 绘图坐标中的 Y 值，单位为点。
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func addInsideRightGraduation(lineEndX: CGFloat, y: CGFloat, ctx: CGContext) {
         let configuration = configureGraduation(chartModel.rightGraduationType, ctx: ctx)
         guard configuration.isVisible else { return }
@@ -1597,6 +1825,9 @@ extension LineChartDrawer {
     }
 
     /// 按刻度类型设置上下文的线宽、颜色和虚线。返回可选长度和可见标记，nil 长度交给调用方确定端点。
+    /// - Parameters:
+    ///   - type: 刻度线配置，包含是否显示、长度及描边样式。
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func configureGraduation(
         _ type: GraduationType,
         ctx: CGContext
@@ -1618,6 +1849,12 @@ extension LineChartDrawer {
     }
 
     /// 把轴方向与数据值交给格式化代理。代理无自定义文字时，使用 defaultText 和传入字体、颜色生成富文本。
+    /// - Parameters:
+    ///   - direction: 生成标签的坐标轴方向。
+    ///   - value: 用于当前计算或标签格式化的轴数据值。
+    ///   - defaultText: 代理未提供刻度文案时使用的字符串。
+    ///   - color: 此处采用的前景色，或提供给格式化代理的默认颜色。
+    ///   - font: 直接绘制文字或交给代理作为默认值的字体。
     private func axisGraduationText(
         direction: AxisDirection,
         value: CGFloat,
@@ -1638,6 +1875,11 @@ extension LineChartDrawer {
     }
 
     /// 将 ctx 临时设置为 UIKit 绘图上下文，按屏幕坐标和锚点绘制富文本。轴标签允许位于内容区之外。
+    /// - Parameters:
+    ///   - text: 准备用于绘制的富文本内容。
+    ///   - point: 用于本次处理的屏幕坐标。
+    ///   - anchor: 文字或文字背景相对锚点的对齐方式。
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func drawAttributedText(
         _ text: NSAttributedString,
         point: CGPoint,
@@ -1650,6 +1892,11 @@ extension LineChartDrawer {
     }
     
     /// 根据数值区间和类型生成刻度。固定步距必须大于零，等分包含两端，非法区间或不支持的类型返回空数组。
+    /// - Parameters:
+    ///   - min: 所处理区间的下界。
+    ///   - max: 所处理区间的上界。
+    ///   - type: 决定刻度的位置、数量或固定间距。
+    /// - Returns: 可以用于绘制标签或刻度线的轴数据值。
     func generateAxisSteps(min: CGFloat, max: CGFloat, type: AxisStepType) -> [CGFloat] {
         guard min < max else {
             return []
@@ -1672,6 +1919,11 @@ extension LineChartDrawer {
     }
 
     /// 从 min 起每隔 distance 生成一个刻度，允许比较上界时有少量浮点误差。结果最多 10001 项。
+    /// - Parameters:
+    ///   - min: 所处理区间的下界。
+    ///   - max: 所处理区间的上界。
+    ///   - distance: 轴刻度之间的步长，单位与轴值一致。
+    /// - Returns: 按固定间距生成的升序刻度数据值。
     private func generateDistanceSteps(
         min: CGFloat,
         max: CGFloat,
@@ -1687,6 +1939,12 @@ extension LineChartDrawer {
     }
 
     /// 从第一个不小于 min 的 align 整倍数起，按 distance 前进，仅保留仍满足对齐条件的刻度。
+    /// - Parameters:
+    ///   - min: 所处理区间的下界。
+    ///   - max: 所处理区间的上界。
+    ///   - distance: 轴刻度之间的步长，单位与轴值一致。
+    ///   - align: 用于对齐刻度的基准间隔，单位与轴值一致。
+    /// - Returns: 符合对齐条件的升序刻度数据值。
     private func generateAlignedDistanceSteps(
         min: CGFloat,
         max: CGFloat,
@@ -1706,12 +1964,18 @@ extension LineChartDrawer {
     }
 
     /// 判断 value 是否近似为 alignment 的整数倍，使用 0.0001 的绝对误差容限。
+    /// - Parameters:
+    ///   - value: 用于当前计算或标签格式化的轴数据值。
+    ///   - alignment: 取余时使用的对齐单位。
     private func isAligned(_ value: CGFloat, to alignment: CGFloat) -> Bool {
         let remainder = value.truncatingRemainder(dividingBy: alignment)
         return abs(remainder) < 0.0001 || abs(remainder - alignment) < 0.0001
     }
 
     /// 按全部原始数据的 X 极差等分，仅返回落在当前窗口附近误差范围内的刻度。零跨度时至多返回唯一的 X 值。
+    /// - Parameters:
+    ///   - count: 分布在全量数据跨度上的目标刻度数量。
+    /// - Returns: 以全量数据为基准生成并筛选到当前窗口附近的 X 刻度。
     private func generateBottomAxisStepsWithAllData(count: UInt8) -> [CGFloat] {
         let xValues = chartModel.lineModel.points.map(\.x)
         guard let dataMinX = xValues.min(), let dataMaxX = xValues.max() else {
@@ -1776,6 +2040,8 @@ extension LineChartDrawer {
     }
     
     /// 绘制底部当前最小和最大 X 值，以及右侧 Y 轴的上下边界标签。数值取坐标轴范围，独立于数据极值。
+    /// - Parameters:
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     func drawAxisMaxMinLable(ctx: CGContext) {
         
         switch chartModel.bottomAxisMaxMinStyel {
@@ -1848,6 +2114,8 @@ extension LineChartDrawer {
     }
     
     /// 读取模型保存的绘制点最值，按实际富文本尺寸摆放 Max 和 Min。辅助虚线保持在对应的数据 Y 上。
+    /// - Parameters:
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     func drawAxisDataMaxMinLable(ctx: CGContext) {
         guard let dataMinY = chartModel.lineModel.drawnMinY,
               let dataMaxY = chartModel.lineModel.drawnMaxY else { return }
@@ -1961,6 +2229,8 @@ extension LineChartDrawer {
 
     
     /// 读取模型保存的窗口原始数据平均值，按配置绘制右侧标签与虚线，两者使用平均值对应的真实屏幕 Y。
+    /// - Parameters:
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func drawAxisDataAverageLabel(ctx: CGContext) {
         guard let average = chartModel.lineModel.visibleAverageY else { return }
         let lineY = ptPointFromPoint(point: .init(x: 0, y: average)).y
@@ -2062,6 +2332,10 @@ extension LineChartDrawer {
     }
 
     /// 调用水平参考线的富文本代理。代理未提供实现时，使用传入字体和颜色将 Y 值格式化为一位小数。
+    /// - Parameters:
+    ///   - line: 水平参考线配置，包含数据 Y 值及线条和标签样式。
+    ///   - color: 此处采用的前景色，或提供给格式化代理的默认颜色。
+    ///   - font: 直接绘制文字或交给代理作为默认值的字体。
     func horizontalLineAttributedText(_ line: HorizontalLine, color: UIColor, font: UIFont) -> NSAttributedString {
         if let text = chartView.delegate?.lineChartViewHLineFormatAttributeStr?(
             chartView: chartView,
@@ -2078,6 +2352,8 @@ extension LineChartDrawer {
     }
 
     /// 从参考线的标签样式读取颜色和字体，再通过格式化入口生成富文本。无样式时返回无附加属性的默认文字。
+    /// - Parameters:
+    ///   - line: 水平参考线配置，包含数据 Y 值及线条和标签样式。
     func horizontalLineAttributedText(_ line: HorizontalLine) -> NSAttributedString {
         switch line.lableStyle {
         case .top(let color, let font, _),
@@ -2091,6 +2367,10 @@ extension LineChartDrawer {
     }
 
     /// 用数组首尾参考线的富文本高度和标签间距调整中心 Y，返回较小和较大 Y 值各自的屏幕位置。数组为空时返回 (0, 0)。
+    /// - Parameters:
+    ///   - insert: 标签背景的四边内边距，单位为点。
+    ///   - distance: 参考线标签之间期望保留的最小间距，单位为点。
+    /// - Returns: 最小和最大参考线标签的屏幕中心 Y 坐标。
     func horizontalLinesMaxMinDrawY(insert:UIEdgeInsets,distance:Double)->(Double,Double){
         guard let firstLine = chartModel.horizontalLines.first,let lastLine = chartModel.horizontalLines.last else{return (0,0)}
         let minLine = firstLine.y < lastLine.y ? firstLine : lastLine
@@ -2134,6 +2414,12 @@ extension LineChartDrawer {
 extension LineChartDrawer {
 
     /// 绘制以 center 为中心的圆角详情背景。size 和 cornerRadius 使用屏幕点，文字由调用方另行绘制。
+    /// - Parameters:
+    ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
+    ///   - center: 背景或内容中心在绘图坐标中的位置。
+    ///   - size: 详情框外接矩形的宽高，单位为点。
+    ///   - backgroundColor: 圆角详情框的填充色。
+    ///   - cornerRadius: 圆角半径，单位为点。
     func drawTooltip(
         ctx: CGContext,
         center: CGPoint,
@@ -2274,6 +2560,9 @@ extension LineChartDrawer {
     }
     
     /// 用 X、Y 轴范围和内容内边距将数据坐标线性转换为图层坐标。Y 向下递增，超出数据窗口的点可映射到内容区外。
+    /// - Parameters:
+    ///   - point: 数据坐标中的 X、Y 值，将依据当前窗口转换成图层坐标。
+    /// - Returns: 换算后的图层坐标，屏幕 Y 轴向下增长。
     func ptPointFromPoint(point:CGPoint)->CGPoint{
         let x = chartModel.chartContentInsert.left+(point.x - chartModel.minX)/(chartModel.maxX-chartModel.minX)*(layer.bounds.width - chartModel.chartContentInsert.left - chartModel.chartContentInsert.right)
         let y = layer.bounds.height - (chartModel.chartContentInsert.bottom+(point.y - chartModel.minY)/(chartModel.maxY-chartModel.minY)*(layer.bounds.height - chartModel.chartContentInsert.bottom - chartModel.chartContentInsert.top))
@@ -2310,6 +2599,12 @@ extension LineChartDrawer{
     
     /// 依据日历将 Unix 秒值对齐到指定时间单位，再按日历推进。全宽模式会根据两侧内边距扩大范围。
     /// 非有限端点、倒序或零跨度、非正步长返回空数组；生成的时间戳从早到晚排列。
+    /// - Parameters:
+    ///   - start: 起始 Unix 时间戳，单位为秒。
+    ///   - end: 结束 Unix 时间戳，单位为秒。
+    ///   - step: 日历步进的单位和每次前进的数量。
+    ///   - calendar: 负责日历边界、时区及步进规则的日历。
+    /// - Returns: 按时间升序排列的 Unix 秒值，参数无效时为空。
     func alignedTimestamps(
         start: TimeInterval,
         end: TimeInterval,
@@ -2425,6 +2720,10 @@ extension TimeIntervalStep {
 
 private extension CGPath {
     /// 在描边路径中查找指定 X 上第一个落入绘图区的交点。各子路径独立，避免把 Gap 两侧连接起来。
+    /// - Parameters:
+    ///   - x: 绘图坐标中的 X 值，单位为点。
+    ///   - visibleY: 接受交点的屏幕 Y 值闭区间。
+    /// - Returns: 垂直线和曲线路径在指定 Y 范围内的交点纵坐标，找不到时为 nil。
     func intersectionY(atX x: CGFloat, within visibleY: ClosedRange<CGFloat>) -> CGFloat? {
         var previous: CGPoint?
         var intersection: CGFloat?
@@ -2479,6 +2778,13 @@ private extension CGPath {
     }
 
     /// 绘制器将三次曲线控制点的 X 限制在段端点之间，可用二分求横坐标对应的曲线参数。
+    /// - Parameters:
+    ///   - x: 绘图坐标中的 X 值，单位为点。
+    ///   - start: 线段起点的屏幕坐标。
+    ///   - end: 线段终点的屏幕坐标。
+    ///   - control1: 三次贝塞尔曲线靠近起点的控制点。
+    ///   - control2: 三次贝塞尔曲线靠近终点的控制点。
+    /// - Returns: 该横坐标对应的贝塞尔曲线屏幕 Y 值。
     private func cubicIntersectionY(
         atX x: CGFloat, from start: CGPoint, to end: CGPoint, control1: CGPoint, control2: CGPoint
     ) -> CGFloat {
@@ -2509,6 +2815,10 @@ private extension CGPath {
 /// 绘制器内部的日期格式化工具，供详情框和底部首尾标签共用。
 private enum LineChartDateFormatter {
     /// 按传入的 DateFormatter 模板将 Unix 秒时间戳格式化，使用格式化器的默认日历、时区和区域设置。
+    /// - Parameters:
+    ///   - timestamp: 待格式化的 Unix 时间戳，单位为秒。
+    ///   - format: 日期格式模板。
+    /// - Returns: 按给定日期模板格式化的文本。
     static func string(from timestamp: TimeInterval, format: String) -> String {
         let formatter = DateFormatter()
         formatter.dateFormat = format

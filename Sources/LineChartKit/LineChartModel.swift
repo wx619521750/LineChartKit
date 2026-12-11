@@ -110,9 +110,20 @@ import UIKit
     /// 中线吸附、双击缩放和日期模式切换共用的动画时长，单位为秒。设为 0 时立即更新。
     public var xRangeAnimationDuration: TimeInterval = 0.3
 
+    /// 日期档位的左闭右开跨度区间（秒），用于切换目标和缩放判档。
+    /// 默认以 1 小时、1 天、7 天和 30 天作为档位分界。达到年档上界时仍归为年档。
+    /// 其余区间重叠时按数组顺序取第一个有效匹配。
+    public var dateModeWidthRanges: [(mode: DateMode, range: Range<TimeInterval>)] = [
+        (.hour, 0..<3_600),
+        (.day, 3_600..<86_400),
+        (.week, 86_400..<604_800),
+        (.month, 604_800..<2_592_000),
+        (.year, 2_592_000..<31_104_000)
+    ]
+
     // MARK: - Visible Range State
 
-    /// 日期窗口模式。显式切换时设置固定跨度，拖动或缩放后可按实际 X 跨度自动更新。
+    /// 日期窗口模式。显式切换时按配置计算目标跨度，拖动或缩放后可按实际 X 跨度自动更新。
     public var dateMode:DateMode = .day
     /// 当前可视窗口的左侧 X 值，时间图使用 Unix 秒。中线模式下可含数据边缘留白。
     public var minX:CGFloat = 0
@@ -174,6 +185,9 @@ extension ChartModel {
     }
 
     /// 依据同一份可视区索引依次准备轴范围、统计结果和绘制点。
+    /// - Parameters:
+    ///   - isPinching: 当前是否正在捏合，用于选择采样缓存的复用规则。
+    ///   - allowsCenterSelection: 绘图区尺寸有效时为 true，允许更新中线选点。
     func prepareDrawingData(
         isPinching: Bool,
         allowsCenterSelection: Bool
@@ -210,6 +224,10 @@ extension ChartModel {
 
     /// 从窗口内原始点中找出距中线最近的点，补回可能被采样省略的对象。
     /// 在绘制副本上保留中线候选点的标记，原始点上的点击状态继续保留。
+    /// - Parameters:
+    ///   - source: 按 X 升序排列的原始数据源。
+    ///   - indices: 要检查的源数组索引范围，不含上界。
+    ///   - allowsCenterSelection: 绘图区尺寸有效时为 true，允许更新中线选点。
     private func markCenterSelectionForDrawing(
         in source: [ChartPointModel],
         within indices: Range<Int>,
@@ -235,6 +253,9 @@ extension ChartModel {
     }
 
     /// 从按 X 排序的原始数组计算两段半开索引。visible 包含两端 X 边界，includingReferences 则保留用于曲线、Y 轴范围和 Gap 的邻点。
+    /// - Parameters:
+    ///   - source: 按 X 升序排列的原始数据源。
+    /// - Returns: 仅包含窗口内点的索引，以及额外包含曲线参考点的索引。
     private func visiblePointRanges(
         in source: [ChartPointModel]
     ) -> (visible: Range<Int>, includingReferences: Range<Int>) {
@@ -268,6 +289,9 @@ extension ChartModel {
     }
 
     /// 按配置单次扫描原始点切片。Y 轴自适应极值计入参考点，平均值只计入窗口内的普通数据点。
+    /// - Parameters:
+    ///   - points: 按 X 升序排列、用于本次计算的点集。
+    /// - Returns: 用于计算 Y 轴的极值，以及启用平均线时的窗口内平均值。
     private func visibleYStatistics(
         in points: ArraySlice<ChartPointModel>
     ) -> (extrema: (min: Double, max: Double), average: CGFloat?) {
@@ -304,6 +328,9 @@ extension ChartModel {
     }
 
     /// 应用 Y 轴范围策略。全量模式扫描原始数组，可视模式使用传入的极值，固定模式使用配置边界。
+    /// - Parameters:
+    ///   - visibleExtrema: 窗口内普通数据点的最小和最大 Y 值。
+    /// - Returns: 应用模型 Y 轴策略后的最小和最大值。
     private func yRange(using visibleExtrema: (min: Double, max: Double)) -> (min: CGFloat, max: CGFloat) {
         let (minY, maxY) = visibleExtrema
         switch yRangeType {
@@ -325,6 +352,9 @@ extension ChartModel {
     }
 
     /// 一次遍历求出序列的 Y 最小值和最大值，支持数组切片或惰性序列，空序列返回 nil。
+    /// - Parameters:
+    ///   - points: 按 X 升序排列、用于本次计算的点集。
+    /// - Returns: 普通数据点的 Y 极值，没有可用点时为 nil。
     private func yExtrema<S: Sequence>(in points: S) -> (min: Double, max: Double)?
     where S.Element == ChartPointModel {
         var iterator = points.makeIterator()
@@ -355,6 +385,8 @@ extension ChartModel {
     }
 
     /// 用可视区及其参考点更新空白区间，便于保留横跨边界的 Gap。关闭 Gap 时清空旧结果。
+    /// - Parameters:
+    ///   - visibleData: 位于窗口内的原始点切片。
     private func updateGapAreas(using visibleData: ArraySlice<ChartPointModel>) {
         switch gapStyle {
         case .none:
@@ -366,6 +398,9 @@ extension ChartModel {
 
     /// 比较有序切片中每对相邻点。X 差值大于 threshold 时返回对应空白区间，结果按原扫描顺序排列。
     /// 阈值不大于零或不足两个点时返回空数组。
+    /// - Parameters:
+    ///   - points: 按 X 升序排列、用于本次计算的点集。
+    ///   - threshold: 相邻数据点之间允许的最大 X 距离，超过即记为 Gap。
     private func filterPointsByXDistance(_ points: ArraySlice<ChartPointModel>, threshold: CGFloat) -> [horizontalEmptyAreaModel] {
         guard threshold > 0, points.count > 1 else { return [] }
 
@@ -396,6 +431,11 @@ extension ChartModel {
     }
 
     /// 从采样缓存取窗口内的点及参考点。visibleIndices 用来补回普通点击选中点；缓存为空时按 indicesIncludingReferences 直接取原始点。
+    /// - Parameters:
+    ///   - visibleIndices: 当前可视区原始点的索引范围，用于在采样后补回被选中的点。
+    ///   - indicesIncludingReferences: 可视点和屏外边界参考点在原始数组中的索引范围。
+    ///   - isPinching: 当前是否正在捏合，用于选择采样缓存的复用规则。
+    /// - Returns: 供绘制的有序点，包含必要参考点和需要保留的选中点。
     private func sampledVisibleData(
         visibleIndices: Range<Int>,
         indicesIncludingReferences: Range<Int>,
@@ -433,6 +473,10 @@ extension ChartModel {
 
     /// 将水平方向的相对位置换算为数据 X。未指定范围时使用当前窗口。
     /// fraction 为 0 或 1 时分别对应左右端点，可传入区间外的值来外推。
+    /// - Parameters:
+    ///   - fraction: 相对于绘图区宽度的水平比例，0 为左端，1 为右端。
+    ///   - range: 进行比例换算时使用的自定义 X 窗口，nil 时使用当前可视窗口。
+    /// - Returns: 水平位置对应的数据 X 值。
     func dataX(
         atHorizontalFraction fraction: CGFloat,
         in range: (min: CGFloat, max: CGFloat)? = nil
@@ -442,22 +486,34 @@ extension ChartModel {
     }
 
     /// 将相对水平位移换算为数据 X 偏移。fraction 为 1 时代表当前窗口的完整跨度。
+    /// - Parameters:
+    ///   - fraction: 相对于图层全宽的水平位移比例，1 表示移动一个完整窗口。
+    /// - Returns: 水平比例对应的数据 X 位移。
     func dataXOffset(forHorizontalFraction fraction: CGFloat) -> Double {
         Double(fraction * (maxX - minX))
     }
 
     /// 应用 X 轴边界策略后更新窗口。返回值表示模型中的范围是否实际变化。
+    /// - Parameters:
+    ///   - min: 窗口左端的数据 X 值，时间图使用 Unix 秒。
+    ///   - max: 窗口右端的数据 X 值，时间图使用 Unix 秒。
+    /// - Returns: 受边界和跨度约束后的窗口与旧值不同时为 true。
     func updateVisibleXRange(min: Double, max: Double) -> Bool {
         applyVisibleXRange(boundedXRange((min: CGFloat(min), max: CGFloat(max))))
     }
 
     /// 计算应用边界后的窗口，供直接设定范围和双击缩放共用。
+    /// - Parameters:
+    ///   - range: 待处理的窗口两端数据 X 值。
     private func boundedXRange(_ range: (min: CGFloat, max: CGFloat)) -> (min: CGFloat, max: CGFloat) {
         guard let bounds = xRangeBounds() else { return xRangeWithLimitedWidth(range) }
         return constrainedXRange(range, within: bounds)
     }
 
     /// 写入窗口前统一检查跨度，覆盖平移、直接设置以及动画中的每一帧。
+    /// - Parameters:
+    ///   - proposed: 待限制并写入的窗口两端数据 X 值。
+    /// - Returns: 实际写入了不同的窗口时为 true。
     func applyVisibleXRange(_ proposed: (min: CGFloat, max: CGFloat)) -> Bool {
         let range = xRangeWithLimitedWidth(proposed)
         guard range.min != minX || range.max != maxX else { return false }
@@ -468,6 +524,9 @@ extension ChartModel {
 
     /// 从窗口两端减去数据位移并直接写回。触边时优先平移整个窗口。
     /// 若窗口已贴在这侧边界上，则返回 nil，调用方可直接结束惯性。
+    /// - Parameters:
+    ///   - offset: 从窗口两端减去的数据 X 位移，正值使窗口向较小的 X 移动。
+    /// - Returns: 窗口是否变化以及是否触边。已贴边且无法继续移动时为 nil。
     func translateVisibleXRange(by offset: Double) -> (changed: Bool, hitBoundary: Bool)? {
         let proposed = (min: minX - CGFloat(offset), max: maxX - CGFloat(offset))
         guard let bounds = xRangeBounds() else {
@@ -494,6 +553,11 @@ extension ChartModel {
     }
 
     /// 以数据坐标 anchorX 为锚缩放初始窗口。达到跨度限制时保持锚点在原窗口中的相对位置。
+    /// - Parameters:
+    ///   - initial: 缩放开始时的窗口左、右数据 X 值。
+    ///   - anchorX: 固定的锚点数据 X 值，时间图使用 Unix 秒。
+    ///   - scale: 作用于锚点到两端距离的倍率，大于 1 时扩大数据窗口。
+    /// - Returns: 围绕锚点缩放并应用跨度约束后的窗口两端。
     func zoomedXRange(
         from initial: (min: CGFloat, max: CGFloat),
         anchorX: CGFloat,
@@ -516,6 +580,8 @@ extension ChartModel {
     }
 
     /// 统一应用跨度配置。上下限冲突时上限优先。
+    /// - Parameters:
+    ///   - width: X 轴窗口跨度，时间图使用秒。
     private func limitedXWidth(_ width: CGFloat) -> CGFloat {
         let minimumWidth = max(minimumXRange, 0)
         let width = max(width, minimumWidth)
@@ -523,6 +589,8 @@ extension ChartModel {
     }
 
     /// 调整跨度时，中线模式固定窗口中心，普通模式固定右端。
+    /// - Parameters:
+    ///   - range: 待处理的窗口两端数据 X 值。
     private func xRangeWithLimitedWidth(_ range: (min: CGFloat, max: CGFloat)) -> (min: CGFloat, max: CGFloat) {
         let currentWidth = range.max - range.min
         let width = limitedXWidth(currentWidth)
@@ -534,6 +602,9 @@ extension ChartModel {
     }
 
     /// 计算双击后的 X 窗口和日期模式，供视图插值。
+    /// - Parameters:
+    ///   - fraction: 相对于绘图区宽度的水平比例，0 为左端，1 为右端。
+    /// - Returns: 目标窗口和日期档位。当前操作无法继续改变窗口或切换档位时返回 nil。
     func doubleTapTarget(atHorizontalFraction fraction: CGFloat) -> (range: (min: CGFloat, max: CGFloat), mode: DateMode)? {
         switch doubleTapBehavior {
         case .none:
@@ -573,6 +644,9 @@ extension ChartModel {
     }
 
     /// 中线模式限制窗口中心并保留请求跨度，普通模式分别限制左右端点。
+    /// - Parameters:
+    ///   - range: 待处理的窗口两端数据 X 值。
+    ///   - bounds: 边界策略允许的最小和最大 X 值。
     private func constrainedXRange(
         _ range: (min: CGFloat, max: CGFloat),
         within bounds: (min: CGFloat, max: CGFloat)
@@ -603,11 +677,15 @@ extension ChartModel {
     }
 
     /// 中线开启时返回半个窗口的留白宽度，使边缘点也可居中。参数和返回值均使用 X 轴单位。
+    /// - Parameters:
+    ///   - width: X 轴窗口跨度，时间图使用秒。
     private func centerRangePadding(forWidth width: CGFloat) -> CGFloat {
         hasCenterCrossLine ? max(0, width * 0.5) : 0
     }
 
     /// 切换日期模式时，中线模式保持当前中心，普通模式固定右端。
+    /// - Parameters:
+    ///   - mode: 要处理的日期档位。
     func dateModeXRange(_ mode: DateMode) -> (min: CGFloat, max: CGFloat) {
         // 首帧前只保留请求的日期模式，初始窗口仍由可视区准备流程计算。
         guard minX != 0 || maxX != 0 else { return (minX, maxX) }
@@ -617,26 +695,45 @@ extension ChartModel {
         return centeredXRange(at: centerX, width: width)
     }
 
-    /// 日期档位的固定跨度，.none 使用已有跨度。
+    /// 用判档区间计算切换目标，.none 沿用已有跨度。
+    /// - Parameters:
+    ///   - mode: 要处理的日期档位。
+    /// - Returns: 区间内最大的正整秒，缺少有效配置时为 nil。
     private func dateModeWidth(_ mode: DateMode) -> CGFloat? {
-        switch mode {
-        case .hour: return 3600
-        case .day: return 3600 * 24
-        case .week: return 3600 * 24 * 7
-        case .month: return 3600 * 24 * 30
-        case .year: return 3600 * 24 * 30 * 12
-        case .none: return nil
-        }
+        dateModeWidthRange(for: mode).flatMap { targetWidth(in: $0) }
+    }
+
+    /// 取指定档位的第一个有效配置区间。缺少有效配置或档位为 .none 时返回 nil。
+    /// - Parameters:
+    ///   - mode: 要处理的日期档位。
+    /// - Returns: 匹配档位的有效跨度区间，未配置时为 nil。
+    private func dateModeWidthRange(for mode: DateMode) -> Range<TimeInterval>? {
+        guard mode != .none else { return nil }
+        return dateModeWidthRanges.first { $0.mode == mode && targetWidth(in: $0.range) != nil }?.range
+    }
+
+    /// 取区间内最大的正整秒，确保切换目标仍落在对应档位。
+    /// - Parameters:
+    ///   - range: 日期档位的左闭右开跨度范围，单位为秒。
+    /// - Returns: 落在区间内的最大正整秒，没有有效整秒时为 nil。
+    private func targetWidth(in range: Range<TimeInterval>) -> CGFloat? {
+        guard range.lowerBound.isFinite, range.lowerBound >= 0, range.upperBound.isFinite else { return nil }
+        let width = range.upperBound.nextDown.rounded(.down)
+        guard width > 0, range.contains(width) else { return nil }
+        return CGFloat(width)
     }
 
     /// 按给定中心和跨度生成左右对称的窗口。
+    /// - Parameters:
+    ///   - centerX: 对称窗口的中心数据 X 值。
+    ///   - width: X 轴窗口跨度，时间图使用秒。
     private func centeredXRange(at centerX: CGFloat, width: CGFloat) -> (min: CGFloat, max: CGFloat) {
         let halfWidth = centerRangePadding(forWidth: width)
         return (centerX - halfWidth, centerX + halfWidth)
     }
 
     /// 按实际 X 跨度推断日期模式，只有模式实际变化才返回 true。
-    /// 跨度超过年模式阈值时保留现有模式。
+    /// 达到年档上界时归为年档，其余无匹配区间时保留现有模式。
     func updateDateModeForVisibleRange() -> Bool {
         let mode = dateMode(forWidth: maxX - minX)
         guard mode != dateMode else { return false }
@@ -644,20 +741,18 @@ extension ChartModel {
         return true
     }
 
-    /// 按窗口跨度选择日期档位，超出年档时沿用当前档位。
-    private func dateMode(forWidth range: CGFloat) -> DateMode {
-        if range <= 3600 {
-            return .hour
-        } else if range <= 3600 * 24 {
-            return .day
-        } else if range <= 3600 * 24 * 7 {
-            return .week
-        } else if range <= 3600 * 24 * 30 {
-            return .month
-        } else if range <= 3600 * 24 * 30 * 12 {
+    /// 年档的切换目标有上限，实际判档范围延伸到所有更大的有限跨度。
+    /// - Parameters:
+    ///   - width: X 轴窗口跨度，时间图使用秒。
+    private func dateMode(forWidth width: CGFloat) -> DateMode {
+        let width = TimeInterval(width)
+        guard width.isFinite else { return dateMode }
+        if let yearRange = dateModeWidthRange(for: .year), width >= yearRange.upperBound {
             return .year
         }
-        return dateMode
+        return dateModeWidthRanges.first {
+            $0.mode != .none && $0.range.contains(width) && targetWidth(in: $0.range) != nil
+        }?.mode ?? dateMode
     }
 
     /// 返回有界策略的原始边界。无限制或数据边界不可用时返回 nil。
@@ -687,6 +782,10 @@ extension ChartModel {
 
     /// 在给定索引中二分比较中线两侧的普通点，等距时取左侧。
     /// 按当前时间限制时先裁掉时段外的候选点；启用 Gap 时拒绝距中线超过阈值的点。
+    /// - Parameters:
+    ///   - points: 按 X 升序排列、用于本次计算的点集。
+    ///   - indices: 在点数组中查找的半开索引区间。
+    /// - Returns: 最接近中线的合格原始点索引，无候选时为 nil。
     private func nearestCenterPointIndex(
         in points: [ChartPointModel],
         within indices: Range<Int>
@@ -735,6 +834,8 @@ extension ChartModel {
     }
 
     /// 按数据 X 值在绘制点中找到最近的普通点，将选中样式写回原始点。
+    /// - Parameters:
+    ///   - x: 用于在有序点集中查找的数据 X 值。
     func selectNearestPoint(to x: Double) {
         let point = nearestItem(in: lineModel.pointsShouldDraw, to: x)
             .flatMap { originalPoint(for: $0) }
@@ -743,6 +844,8 @@ extension ChartModel {
     }
 
     /// 清除与当前绘制点对应的原始数据点上的高亮。
+    /// - Parameters:
+    ///   - drawnPoint: 绘制列表中用于定位原始数据点的点。
     func clearSelection(for drawnPoint: ChartPointModel) {
         originalPoint(for: drawnPoint)?.style = .normal
     }
@@ -753,6 +856,8 @@ extension ChartModel {
     }
 
     /// 在同 X 的原始点中先匹配对象身份，绘制副本则以相同的 Y 和数据类型匹配。
+    /// - Parameters:
+    ///   - drawnPoint: 绘制列表中用于定位原始数据点的点。
     private func originalPoint(for drawnPoint: ChartPointModel) -> ChartPointModel? {
         let source = lineModel.points
         let first = lowerBoundIndex(for: drawnPoint.x, in: source)
@@ -763,6 +868,10 @@ extension ChartModel {
     }
 
     /// 从绘制点查找 X 距离最近的普通数据点。没有普通点时返回 nil。
+    /// - Parameters:
+    ///   - items: 按 X 升序排列的候选数据点切片。
+    ///   - x: 用于在有序点集中查找的数据 X 值。
+    /// - Returns: 候选切片内最接近目标 X 的点，无候选时为 nil。
     private func nearestItem(
         in items: [ChartPointModel],
         to x: Double
@@ -912,6 +1021,10 @@ public class horizontalEmptyAreaModel{
     /// 随空白区间保存的点击状态，默认 false。当前视图的选点和底纹绘制未读取该字段。
     public var tapded = false
     /// 创建 Gap 区间，直接保存两端 X 值及初始点击标记。调用方负责按左、右顺序传入边界。
+    /// - Parameters:
+    ///   - left: 区间左端的数据 X 值，时间图使用 Unix 秒。
+    ///   - right: 区间右端的数据 X 值，时间图使用 Unix 秒。
+    ///   - tapded: 初始时该 Gap 标记是否被选中。
     public init(left: CGFloat, right: CGFloat, tapded: Bool = false) {
         self.left = left
         self.right = right
@@ -937,13 +1050,17 @@ public class horizontalEmptyAreaModel{
         /// 绘制圆点和可超出图表的浮层气泡。
         case circleWithPop(radius: CGFloat, width: CGFloat, color: UIColor)
 
+        /// 默认选中圆点的半径、描边宽度和颜色，尺寸单位为点。
         private static let defaultCircle = (radius: CGFloat(8), width: CGFloat(2), color: UIColor.gray)
+        /// 中线默认高亮，仅绘制圆点。
         static let selectionCircle: Self = .circle(
             radius: defaultCircle.radius, width: defaultCircle.width, color: defaultCircle.color
         )
+        /// 普通模式的选中样式，绘制圆点和详情框。
         static let selectionBox: Self = .circleWithBox(
             radius: defaultCircle.radius, width: defaultCircle.width, color: defaultCircle.color
         )
+        /// 中线的展开样式，绘制圆点和浮动气泡。
         static let selectionPop: Self = .circleWithPop(
             radius: defaultCircle.radius, width: defaultCircle.width, color: defaultCircle.color
         )
@@ -961,6 +1078,9 @@ public class horizontalEmptyAreaModel{
         }
 
         /// 按枚举成员比较。圆点的半径、线宽和颜色不参与比较。
+        /// - Parameters:
+        ///   - lhs: 参与比较的左侧点样式。
+        ///   - rhs: 参与比较的右侧点样式。
         public static func == (lhs: Style, rhs: Style) -> Bool {
             switch (lhs, rhs) {
             case (.normal, .normal), (.circle, .circle),
@@ -992,6 +1112,9 @@ public class horizontalEmptyAreaModel{
     /// Gap 右边界的数据 X 值，普通数据点不使用。
     public var gapRight:Double = 0
     /// 创建指定数据坐标的点，默认类型为普通数据且没有高亮。
+    /// - Parameters:
+    ///   - x: 横轴数据坐标，时间图使用 Unix 秒。
+    ///   - y: 纵轴数据坐标，单位与数据源一致。
     public init(x: Double, y: Double) {
         self.x = x
         self.y = y
@@ -1033,6 +1156,11 @@ public class HorizontalColorRange{
     /// 区间使用的颜色。
     public var color:UIColor
     /// 创建指定 X 区间和用途的颜色配置，直接保存边界和颜色。
+    /// - Parameters:
+    ///   - showType: 指定区间背景的显示范围或方式。
+    ///   - left: 区间左端的数据 X 值，时间图使用 Unix 秒。
+    ///   - right: 区间右端的数据 X 值，时间图使用 Unix 秒。
+    ///   - color: 此处采用的前景色，或提供给格式化代理的默认颜色。
     public init(showType: ShowType, left: CGFloat, right: CGFloat, color: UIColor) {
         self.showType = showType
         self.left = left
@@ -1052,6 +1180,11 @@ public class VerticalColorRange{
     public var bottomColor:UIColor
 
     /// 创建以数据 Y 值定位的色带，分别保存上下边界及其颜色。
+    /// - Parameters:
+    ///   - top: 区域上边界的数据 Y 值。
+    ///   - bottom: 区域下边界的数据 Y 值。
+    ///   - topColor: 色带上边界的颜色。
+    ///   - bottomColor: 色带下边界的颜色。
     public init(top: CGFloat, bottom: CGFloat, topColor: UIColor,bottomColor: UIColor) {
         self.top = top
         self.bottom = bottom
@@ -1069,6 +1202,10 @@ public class HorizontalLine{
     /// 参考线标签的样式。当前绘制支持 .left 和 .right，默认 .none。
     public var lableStyle:AxisLabelStyle
     /// 创建水平参考线并指定 Y 值及线型。省略 lableStyle 时只绘制线条。
+    /// - Parameters:
+    ///   - y: 纵轴数据坐标，单位与数据源一致。
+    ///   - lineStyle: 参考线的线型、线宽和颜色配置。
+    ///   - lableStyle: 参考线标签的字体、颜色和相对参考线的位置。
     public init(y: CGFloat, lineStyle: LineStyle, lableStyle: AxisLabelStyle = .none) {
         self.y = y
         self.lineStyle = lineStyle
@@ -1082,25 +1219,27 @@ public class VerticalLine{
     /// 垂直参考线的线宽、颜色与实虚线类型。.none 时不绘制。
     public var lineStyle:LineStyle
     /// 创建指定数据 X 值和线型的垂直参考线。
+    /// - Parameters:
+    ///   - x: 横轴数据坐标，时间图使用 Unix 秒。
+    ///   - lineStyle: 参考线的线型、线宽和颜色配置。
     public init(x: CGFloat, lineStyle: LineStyle) {
         self.x = x
         self.lineStyle = lineStyle
     }
 }
 
-//日期显示模型
 @objc public enum DateMode:Int{
     /// 保留现有窗口跨度。显式切换到此模式时不按日期单位重设左边界。
     case none = 0
-    /// 小时窗口，显式切换时覆盖 3600 秒。
+    /// 小时窗口。
     case hour = 1
-    /// 日窗口，显式切换时覆盖 24 小时。
+    /// 日窗口。
     case day = 2
-    /// 周窗口，显式切换时覆盖 7 天。
+    /// 周窗口。
     case week = 3
-    /// 月窗口，显式切换时使用固定 30 天。
+    /// 月窗口。
     case month = 4
-    /// 年窗口，显式切换时使用固定 360 天。
+    /// 年窗口。
     case year = 5
 }
 
@@ -1198,11 +1337,17 @@ public enum GraduationType{
 
 public extension UIColor {
     /// 将低 24 位的 0xRRGGBB 转为 UIColor。alpha 单独传入，默认完全不透明。
+    /// - Parameters:
+    ///   - hexValue: 编码为 0xRRGGBB 的 RGB 整数。
+    ///   - alpha: 颜色透明度，0 为全透明，1 为完全不透明。
     static func hex(_ hexValue: Int , alpha: CGFloat = 1.0) -> UIColor {
         return UIColor(red: (CGFloat)((hexValue & 0xFF0000) >> 16) / 255.0, green: (CGFloat)((hexValue & 0xFF00) >> 8) / 255.0, blue: (CGFloat)(hexValue & 0xFF) / 255.0, alpha: alpha)
     }
     
     /// 使用 0xRRGGBB 与独立的 alpha 初始化 UIColor。RGB 各通道从整数拆出并归一化到 0 至 1。
+    /// - Parameters:
+    ///   - hex: 编码为 0xRRGGBB 的 RGB 整数。
+    ///   - alpha: 颜色透明度，0 为全透明，1 为完全不透明。
     convenience init(hex: Int, alpha: CGFloat = 1.0) {
         self.init(
             red: CGFloat((hex >> 16) & 0xFF) / 255.0,
