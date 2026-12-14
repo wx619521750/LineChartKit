@@ -237,7 +237,7 @@ extension ChartModel {
         let selectedPoint = allowsCenterSelection
             ? nearestCenterPointIndex(in: source, within: indices).map { source[$0] }
             : nil
-        let style: ChartPointModel.Style = showsCenterTooltip ? .selectionPop : .selectionCircle
+        let style: ChartPointModel.Style = showsCenterTooltip ? .selectionPop : .selectionLittleCircle
         let selection = selectedPoint?.copyForDrawing(style: style)
         insertIfMissing(selectedPoint, into: &lineModel.pointsShouldDraw)
 
@@ -555,14 +555,17 @@ extension ChartModel {
     /// 以数据坐标 anchorX 为锚缩放初始窗口。达到跨度限制时保持锚点在原窗口中的相对位置。
     /// - Parameters:
     ///   - initial: 缩放开始时的窗口左、右数据 X 值。
-    ///   - anchorX: 固定的锚点数据 X 值，时间图使用 Unix 秒。
+    ///   - anchorX: 普通模式的锚点数据 X 值。中线模式使用起始窗口中心，时间图使用 Unix 秒。
     ///   - scale: 作用于锚点到两端距离的倍率，大于 1 时扩大数据窗口。
     /// - Returns: 围绕锚点缩放并应用跨度约束后的窗口两端。
     func zoomedXRange(
         from initial: (min: CGFloat, max: CGFloat),
-        anchorX: CGFloat,
+        anchorX requestedAnchorX: CGFloat,
         scale: CGFloat
     ) -> (min: CGFloat, max: CGFloat) {
+        let anchorX = hasCenterCrossLine
+            ? dataX(atHorizontalFraction: 0.5, in: initial)
+            : requestedAnchorX
         let proposed = (
             min: anchorX - (anchorX - initial.min) * scale,
             max: anchorX + (initial.max - anchorX) * scale
@@ -1045,6 +1048,8 @@ public class horizontalEmptyAreaModel{
         case normal
         /// 只绘制圆点。半径和边框宽度以点为单位。
         case circle(radius:CGFloat,width:CGFloat,color:UIColor)
+        /// 只绘制小圆点。半径和边框宽度以点为单位。
+        case littleCircle(radius: CGFloat, width: CGFloat, color: UIColor)
         /// 绘制圆点和普通详情框。
         case circleWithBox(radius: CGFloat, width: CGFloat, color: UIColor)
         /// 绘制圆点和可超出图表的浮层气泡。
@@ -1052,10 +1057,8 @@ public class horizontalEmptyAreaModel{
 
         /// 默认选中圆点的半径、描边宽度和颜色，尺寸单位为点。
         private static let defaultCircle = (radius: CGFloat(8), width: CGFloat(2), color: UIColor.gray)
-        /// 中线默认高亮，仅绘制圆点。
-        static let selectionCircle: Self = .circle(
-            radius: defaultCircle.radius, width: defaultCircle.width, color: defaultCircle.color
-        )
+        /// 中线无气泡时的圆点，半径 4 点，描边宽度 1 点。
+        static let selectionLittleCircle: Self = .littleCircle(radius: 4, width: 1, color: defaultCircle.color)
         /// 普通模式的选中样式，绘制圆点和详情框。
         static let selectionBox: Self = .circleWithBox(
             radius: defaultCircle.radius, width: defaultCircle.width, color: defaultCircle.color
@@ -1065,12 +1068,13 @@ public class horizontalEmptyAreaModel{
             radius: defaultCircle.radius, width: defaultCircle.width, color: defaultCircle.color
         )
 
-        /// 三种高亮样式共用圆点参数，详情由各自的枚举成员决定。
+        /// 高亮样式共用圆点参数，详情由各自的枚举成员决定。
         var circleAppearance: (radius: CGFloat, width: CGFloat, color: UIColor)? {
             switch self {
             case .normal:
                 return nil
             case let .circle(radius, width, color),
+                 let .littleCircle(radius, width, color),
                  let .circleWithBox(radius, width, color),
                  let .circleWithPop(radius, width, color):
                 return (radius, width, color)
@@ -1083,7 +1087,7 @@ public class horizontalEmptyAreaModel{
         ///   - rhs: 参与比较的右侧点样式。
         public static func == (lhs: Style, rhs: Style) -> Bool {
             switch (lhs, rhs) {
-            case (.normal, .normal), (.circle, .circle),
+            case (.normal, .normal), (.circle, .circle), (.littleCircle, .littleCircle),
                  (.circleWithBox, .circleWithBox), (.circleWithPop, .circleWithPop):
                 return true
             default:
@@ -1329,6 +1333,26 @@ public enum AxisLabelStyle {
     case zoomIn
     /// 以双击位置为锚，将 X 轴跨度扩大至两倍。
     case zoomOut
+}
+/// 横向交互的触觉反馈选项，可同时开启平移、捏合和数据端点反馈。
+public struct VibrationType: OptionSet {
+    /// 可传给 Objective-C 的选项位掩码。
+    public let rawValue: Int
+
+    /// 使用位掩码创建配置。
+    /// - Parameter rawValue: 由各选项原始值按位或组成，0 表示全部关闭。
+    public init(rawValue: Int) {
+        self.rawValue = rawValue
+    }
+
+    /// 关闭所有触觉反馈。
+    public static let none: Self = []
+    /// 平移反馈选项。
+    public static let pan = Self(rawValue: 1 << 0)
+    /// 捏合反馈选项。
+    public static let pinch = Self(rawValue: 1 << 1)
+    /// 数据端点反馈选项。
+    public static let dataLimit = Self(rawValue: 1 << 2)
 }
 
 public enum AxisStepType{

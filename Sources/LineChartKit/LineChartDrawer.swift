@@ -1115,7 +1115,7 @@ extension LineChartDrawer {
         let item = chartModel.markedPointToDraw
         drawSelectedPoint(
             item, at: CGPoint(x: rect.midX, y: y), dataX: centerX, dataY: dataY,
-            style: item?.style ?? .selectionCircle, ctx: ctx
+            style: item?.style ?? .selectionLittleCircle, ctx: ctx
         )
     }
 
@@ -1158,7 +1158,7 @@ extension LineChartDrawer {
                 detail, at: CGPoint(x: point.x, y: point.y - appearance.radius - 4),
                 font: item.detailFont, color: valueColor
             )
-        case .normal, .circle:
+        case .normal, .circle, .littleCircle:
             return
         }
     }
