@@ -92,14 +92,12 @@ public extension ChartModel{
             .init(top:  maxThreshold, bottom: minThreshold, topColor: .lineColorYellow,bottomColor: .lineColorYellow),
             .init(top:  minThreshold, bottom:  0, topColor: .lineColorGreen,bottomColor: .lineColorGreen)
         ]
-        xAxisCenterCrossLineStyle = .dashLine(width: 1, color: .red, lengths: [4,2])
-        doubleTapBehavior = .dateMode
+
         horizontalAxisFullFrame = true
         verticalAxisFullFrame   = false
         bottomGraduationStepType = .dateAdapt
         gapStyle = .distance(7200)
-        XRangeType              = .limitedByData
-        vibrationType = [.pan,.pinch,.dataLimit]
+        XRangeType              = .distaceByNow(3600*24*365)
     }
 
     /// 就地应用温度预设。使用带边距的可视 Y 范围、蓝色曲线色带和自适应日期刻度。
@@ -128,7 +126,6 @@ public extension ChartModel{
         bottomGraduationType          = .none
         bottomGraduationStepType = .dateAdapt
         gapStyle = .distance(7200)
-        doubleTapBehavior = .zoomIn
         XRangeType              = .distaceByNow(3600*24*365)
     }
 
