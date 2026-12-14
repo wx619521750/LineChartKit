@@ -105,6 +105,13 @@ import UIKit
     public var verticalAxisFullFrame = false
     /// 是否允许横向拖动松手后按速度继续减速滑行。默认关闭。
     public var enableDeceleration = false
+    /// 中线经过绘制点和数据端点时的反馈选项，默认关闭。
+    public var vibrationType: VibrationType = .none
+    /// Objective-C 使用的反馈位掩码。0 为关闭，1 为平移经过点，2 为缩放经过点，4 为数据端点。
+    public var vibrationTypeRawValue: Int {
+        get { vibrationType.rawValue }
+        set { vibrationType = VibrationType(rawValue: newValue) }
+    }
     /// 双击对 X 轴窗口的操作。默认保留单击行为，关闭双击操作。
     public var doubleTapBehavior:DoubleTapBehavior = .none
     /// 中线吸附、双击缩放和日期模式切换共用的动画时长，单位为秒。设为 0 时立即更新。
@@ -773,6 +780,45 @@ extension ChartModel {
         }
     }
 
+    /// 根据本次中线路径判断反馈。使用已准备好的绘制点，原始数据首尾单独判断。
+    /// - Parameters:
+    ///   - previousX: 更新窗口前的中线数据 X 值。
+    ///   - event: 当前交互使用的普通绘制点反馈选项。
+    /// - Returns: 端点双振、普通点单振，或没有触发任何反馈时的 nil。
+    func centerVibration(from previousX: CGFloat, for event: VibrationType) -> CenterVibration? {
+        guard hasCenterCrossLine, !vibrationType.isEmpty else { return nil }
+        let center = dataX(atHorizontalFraction: 0.5)
+        guard previousX.isFinite, center.isFinite, previousX != center,
+              let first = lineModel.points.first, let last = lineModel.points.last,
+              !isCenterInDataGap else { return nil }
+
+        let movingRight = center > previousX
+        if vibrationType.contains(.dataLimit) {
+            let endpoints = [CGFloat(first.x), CGFloat(last.x)]
+            let crossedLimit = endpoints.contains { endpoint in
+                if movingRight { return previousX < endpoint && endpoint <= center }
+                return center <= endpoint && endpoint < previousX
+            }
+            if crossedLimit { return .dataLimit }
+        }
+        guard vibrationType.contains(event) else { return nil }
+
+        let points = lineModel.pointsShouldDraw
+        let start = movingRight ? upperBoundIndex(for: previousX, in: points) : lowerBoundIndex(for: center, in: points)
+        let end = movingRight ? upperBoundIndex(for: center, in: points) : lowerBoundIndex(for: previousX, in: points)
+        return points[start..<end].contains { $0.dataType == .data } ? .point : nil
+    }
+
+    /// 用原始数据判断当前中线是否位于 Gap 内，Gap 两端的数据点属于可绘制区域。
+    var isCenterInDataGap: Bool {
+        guard case .distance(let distance) = gapStyle, distance > 0 else { return false }
+        let points = lineModel.points
+        let center = dataX(atHorizontalFraction: 0.5)
+        let right = lowerBoundIndex(for: center, in: points)
+        guard right > 0, right < points.count, points[right].x > center else { return false }
+        return points[right].x - points[right - 1].x > distance
+    }
+
     /// 从全部原始点查找吸附目标，允许使用符合距离限制的屏外点。
     /// 返回目标点相对中线的 X 位移。无目标时为 nil，已对齐时为零。
     func centerSnapOffset() -> CGFloat? {
@@ -1334,6 +1380,12 @@ public enum AxisLabelStyle {
     /// 以双击位置为锚，将 X 轴跨度扩大至两倍。
     case zoomOut
 }
+/// 本帧中线反馈，数据端点优先。
+enum CenterVibration {
+    case point
+    case dataLimit
+}
+
 /// 横向交互的触觉反馈选项，可同时开启平移、捏合和数据端点反馈。
 public struct VibrationType: OptionSet {
     /// 可传给 Objective-C 的选项位掩码。
@@ -1347,11 +1399,11 @@ public struct VibrationType: OptionSet {
 
     /// 关闭所有触觉反馈。
     public static let none: Self = []
-    /// 平移反馈选项。
+    /// 平移经过可绘制点时振动一次。
     public static let pan = Self(rawValue: 1 << 0)
-    /// 捏合反馈选项。
+    /// 缩放经过可绘制点时振动一次。
     public static let pinch = Self(rawValue: 1 << 1)
-    /// 数据端点反馈选项。
+    /// 中线到达原始数据首尾时振动两次。
     public static let dataLimit = Self(rawValue: 1 << 2)
 }
 

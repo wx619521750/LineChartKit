@@ -129,6 +129,12 @@ import UIKit
             dealData()
         }
     }
+    /// 共用触觉发生器，每个绘制帧最多播放一种中线反馈。
+    private lazy var centerFeedback = UIImpactFeedbackGenerator(style: .light)
+    private var pendingCenterVibration: CenterVibration?
+    private var nextCenterVibrationTime: CFTimeInterval = 0
+    private var dataLimitVibrationEndTime: CFTimeInterval = 0
+
     /// 捏合开始时的触点与 X 轴范围，作为整段缩放的固定基准。
     private var pinchStart = (location: CGPoint.zero, minX: CGFloat.zero, maxX: CGFloat.zero)
     /// 当前拖动是否从详情框中开始。为 true 时更新选点，否则平移窗口。
@@ -289,6 +295,7 @@ extension LineChartView {
 
     /// 排序原始点、清除缓存并请求重绘。窗口由模型在准备可视区时按需初始化。
     private func dealData() {
+        pendingCenterVibration = nil
         if rangeTransition != nil { stopHorizontalMotion() }
         chartModel.prepareLoadedData()
         setNeedsDisplay()
@@ -300,6 +307,7 @@ extension LineChartView {
             isPinching: isPinchingChart,
             allowsCenterSelection: hasValidPlotSize
         )
+        playPendingCenterVibration()
         notifyDrawingState()
     }
 
@@ -353,7 +361,13 @@ extension LineChartView {
     ///   - max: 窗口右端的数据 X 值，时间图使用 Unix 秒。
     ///   - isUserInteraction: 是否将范围变化额外发送给用户交互代理。
     private func updateXRange(min: Double, max: Double, isUserInteraction: Bool) {
+        let previousX = chartModel.dataX(atHorizontalFraction: 0.5)
         let changed = chartModel.updateVisibleXRange(min: min, max: max)
+        if isUserInteraction, changed {
+            recordCenterVibration(from: previousX, for: isPinchingChart ? .pinch : .pan)
+        } else if changed {
+            pendingCenterVibration = nil
+        }
         handleXRangeUpdate(changed: changed, isUserInteraction: isUserInteraction)
     }
 
@@ -579,7 +593,14 @@ extension LineChartView {
     ) {
         if kind == .centerSnap {
             changeXRangeByUserInteraction(min: range.min, max: range.max)
-        } else if chartModel.applyVisibleXRange(range) {
+        } else {
+            let previousX = chartModel.dataX(atHorizontalFraction: 0.5)
+            guard chartModel.applyVisibleXRange(range) else { return }
+            if isUserInteraction {
+                recordCenterVibration(from: previousX, for: .pinch)
+            } else {
+                pendingCenterVibration = nil
+            }
             refreshAfterXRangeChange(isUserInteraction: isUserInteraction)
         }
     }
@@ -743,7 +764,9 @@ extension LineChartView {
     /// - Returns: 未触边时为 true，惯性可继续。
     @discardableResult
     private func shiftVisibleRange(by dataOffset: Double) -> Bool {
+        let previousX = chartModel.dataX(atHorizontalFraction: 0.5)
         guard let result = chartModel.translateVisibleXRange(by: dataOffset) else { return false }
+        if result.changed { recordCenterVibration(from: previousX, for: .pan) }
         handleXRangeUpdate(changed: result.changed, isUserInteraction: true)
         return !result.hitBoundary
     }
@@ -799,4 +822,48 @@ extension LineChartView {
     }
 
 
+}
+
+
+// MARK: - Center Vibration
+
+extension LineChartView {
+    /// 合并同一帧的反馈请求，端点优先。
+    /// - Parameters:
+    ///   - previousX: 更新窗口前的中线数据 X 值。
+    ///   - event: 允许普通点振动的交互选项。
+    private func recordCenterVibration(from previousX: CGFloat, for event: VibrationType) {
+        guard pendingCenterVibration != .dataLimit,
+              let feedback = chartModel.centerVibration(from: previousX, for: event) else { return }
+        pendingCenterVibration = feedback
+    }
+
+    /// 在绘制帧播放待反馈事件，快速跨过多个点只振动一次。
+    private func playPendingCenterVibration() {
+        guard let feedback = pendingCenterVibration else { return }
+        pendingCenterVibration = nil
+        let model = chartModel
+        guard window != nil, hasValidPlotSize, model.hasCenterCrossLine,
+              !model.vibrationType.isEmpty, !model.isCenterInDataGap else { return }
+
+        let now = CACurrentMediaTime()
+        switch feedback {
+        case .point:
+            guard now >= max(nextCenterVibrationTime, dataLimitVibrationEndTime) else { return }
+            nextCenterVibrationTime = now + 0.05
+            centerFeedback.impactOccurred()
+            centerFeedback.prepare()
+        case .dataLimit:
+            guard model.vibrationType.contains(.dataLimit), now >= dataLimitVibrationEndTime else { return }
+            let interval = 0.10
+            dataLimitVibrationEndTime = now + interval + 0.05
+            centerFeedback.impactOccurred()
+            centerFeedback.prepare()
+            DispatchQueue.main.asyncAfter(deadline: .now() + interval) { [weak self, weak model] in
+                guard let self, let model, self.window != nil, self.chartModel === model,
+                      model.hasCenterCrossLine, model.vibrationType.contains(.dataLimit) else { return }
+                self.centerFeedback.impactOccurred()
+            }
+        }
+    }
 }

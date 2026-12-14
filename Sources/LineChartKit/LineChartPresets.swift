@@ -99,6 +99,7 @@ public extension ChartModel{
         bottomGraduationStepType = .dateAdapt
         gapStyle = .distance(7200)
         XRangeType              = .limitedByData
+        vibrationType = [.pan,.pinch,.dataLimit]
     }
 
     /// 就地应用温度预设。使用带边距的可视 Y 范围、蓝色曲线色带和自适应日期刻度。
