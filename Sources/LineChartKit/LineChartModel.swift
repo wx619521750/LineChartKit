@@ -598,6 +598,25 @@ extension ChartModel {
         return maximumXRange > 0 ? min(width, maximumXRange) : width
     }
 
+    /// 判断实际窗口本次是否新到达跨度上限或下限。上下限重合时优先报告上限。
+    /// - Parameter previousWidth: 本次范围更新前的跨度，时间图使用秒。
+    /// - Returns: 新到达的跨度限制，未触达或一直停在同一限制上时为 nil。
+    func reachedXRangeLimit(from previousWidth: CGFloat) -> XRangeLimit? {
+        let width = maxX - minX
+        guard previousWidth.isFinite, width.isFinite else { return nil }
+        // 窗口端点通常是 Unix 时间戳，相减后可能产生一个端点精度以内的误差。
+        let tolerance = max(minX.ulp, maxX.ulp, width.ulp) * 2
+        let maximum = maximumXRange
+        if maximum > 0, maximum.isFinite, abs(width - maximum) <= tolerance {
+            return abs(previousWidth - maximum) > tolerance ? .maximum : nil
+        }
+        let minimum = limitedXWidth(0)
+        if minimum > 0, minimum.isFinite, abs(width - minimum) <= tolerance {
+            return abs(previousWidth - minimum) > tolerance ? .minimum : nil
+        }
+        return nil
+    }
+
     /// 调整跨度时，中线模式固定窗口中心，普通模式固定右端。
     /// - Parameters:
     ///   - range: 待处理的窗口两端数据 X 值。
@@ -1001,6 +1020,14 @@ public enum YRangeType{
     case selfAdaptVisibleWithMinMax(min:Double,max:Double) // 包含指定范围，并按当前窗口的数据极值向外扩展。
     /// 直接使用传入的最小值和最大值作为 Y 轴范围。
     case fixed(min:Double,max:Double)//手动配置最大最小Y值
+}
+
+/// 用户操作到达的 X 轴可视跨度限制。
+@objc public enum XRangeLimit: Int {
+    /// 到达最小可视跨度。
+    case minimum
+    /// 到达最大可视跨度。
+    case maximum
 }
 
 public enum XRangeType{

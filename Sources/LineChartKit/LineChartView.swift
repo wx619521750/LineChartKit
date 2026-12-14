@@ -25,6 +25,12 @@ import UIKit
     ///   - min: 窗口左端的数据 X 值，时间图使用 Unix 秒。
     ///   - max: 窗口右端的数据 X 值，时间图使用 Unix 秒。
     @objc optional func lineChartViewXRangeChangedByUserInteraction(chartView:LineChartView,min:Double,max:Double)
+    /// 用户操作首次到达 X 轴跨度限制时调用。离开限制后再次到达时可重新触发。
+    /// - Parameters:
+    ///   - chartView: 产生回调的图表视图。
+    ///   - limit: 到达的是最小跨度还是最大跨度。
+    ///   - width: 触达时的实际 X 轴窗口跨度，时间图使用秒。
+    @objc optional func lineChartViewXRangeLimitReached(chartView: LineChartView, limit: XRangeLimit, width: Double)
     /// 首次绘制及范围变化时，报告应用固定或自适应策略后的 Y 轴边界。
     /// - Parameters:
     ///   - chartView: 发起调用的图表视图。
@@ -361,6 +367,7 @@ extension LineChartView {
     ///   - max: 窗口右端的数据 X 值，时间图使用 Unix 秒。
     ///   - isUserInteraction: 是否将范围变化额外发送给用户交互代理。
     private func updateXRange(min: Double, max: Double, isUserInteraction: Bool) {
+        let previousWidth = chartModel.maxX - chartModel.minX
         let previousX = chartModel.dataX(atHorizontalFraction: 0.5)
         let changed = chartModel.updateVisibleXRange(min: min, max: max)
         if isUserInteraction, changed {
@@ -368,31 +375,36 @@ extension LineChartView {
         } else if changed {
             pendingCenterVibration = nil
         }
-        handleXRangeUpdate(changed: changed, isUserInteraction: isUserInteraction)
+        handleXRangeUpdate(changed: changed, previousWidth: previousWidth, isUserInteraction: isUserInteraction)
     }
 
     /// 对已写入模型的窗口统一处理刷新、通知和日期模式检查。
     /// - Parameters:
     ///   - changed: 模型中的可视窗口是否实际改变。
+    ///   - previousWidth: 本次范围更新前的 X 轴跨度。
     ///   - isUserInteraction: 是否将范围变化额外发送给用户交互代理。
-    private func handleXRangeUpdate(changed: Bool, isUserInteraction: Bool) {
+    private func handleXRangeUpdate(changed: Bool, previousWidth: CGFloat, isUserInteraction: Bool) {
         if changed {
-            refreshAfterXRangeChange(isUserInteraction: isUserInteraction)
+            refreshAfterXRangeChange(previousWidth: previousWidth, isUserInteraction: isUserInteraction)
         }
         if chartModel.updateDateModeForVisibleRange(), !changed { setNeedsDisplay() }
     }
 
-    /// 请求重绘，并即时通知由交互产生的窗口变化。
+    /// 请求重绘，并即时通知交互范围及新触达的跨度限制。
     /// - Parameters:
-    ///   - isUserInteraction: 是否将范围变化额外发送给用户交互代理。
-    private func refreshAfterXRangeChange(isUserInteraction: Bool) {
+    ///   - previousWidth: 本次范围更新前的 X 轴跨度。
+    ///   - isUserInteraction: 是否发送用户交互相关代理回调。
+    private func refreshAfterXRangeChange(previousWidth: CGFloat, isUserInteraction: Bool) {
         setNeedsDisplay()
-        guard isUserInteraction else { return }
-        delegate?.lineChartViewXRangeChangedByUserInteraction?(
-            chartView: self,
-            min: chartModel.minX,
-            max: chartModel.maxX
-        )
+        guard isUserInteraction, let delegate else { return }
+        let model = chartModel
+        let min = model.minX
+        let max = model.maxX
+        let limit = model.reachedXRangeLimit(from: previousWidth)
+        delegate.lineChartViewXRangeChangedByUserInteraction?(chartView: self, min: min, max: max)
+        if let limit, chartModel === model, model.minX == min, model.maxX == max, self.delegate === delegate {
+            delegate.lineChartViewXRangeLimitReached?(chartView: self, limit: limit, width: Double(max - min))
+        }
     }
     /// 切换日期模式。中线模式保持当前中线的 X 值，普通模式保持右端 X 值。
     /// - Parameters:
@@ -594,6 +606,7 @@ extension LineChartView {
         if kind == .centerSnap {
             changeXRangeByUserInteraction(min: range.min, max: range.max)
         } else {
+            let previousWidth = chartModel.maxX - chartModel.minX
             let previousX = chartModel.dataX(atHorizontalFraction: 0.5)
             guard chartModel.applyVisibleXRange(range) else { return }
             if isUserInteraction {
@@ -601,7 +614,7 @@ extension LineChartView {
             } else {
                 pendingCenterVibration = nil
             }
-            refreshAfterXRangeChange(isUserInteraction: isUserInteraction)
+            refreshAfterXRangeChange(previousWidth: previousWidth, isUserInteraction: isUserInteraction)
         }
     }
 }
@@ -764,10 +777,11 @@ extension LineChartView {
     /// - Returns: 未触边时为 true，惯性可继续。
     @discardableResult
     private func shiftVisibleRange(by dataOffset: Double) -> Bool {
+        let previousWidth = chartModel.maxX - chartModel.minX
         let previousX = chartModel.dataX(atHorizontalFraction: 0.5)
         guard let result = chartModel.translateVisibleXRange(by: dataOffset) else { return false }
         if result.changed { recordCenterVibration(from: previousX, for: .pan) }
-        handleXRangeUpdate(changed: result.changed, isUserInteraction: true)
+        handleXRangeUpdate(changed: result.changed, previousWidth: previousWidth, isUserInteraction: true)
         return !result.hitBoundary
     }
 
