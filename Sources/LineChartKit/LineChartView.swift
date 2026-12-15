@@ -371,7 +371,7 @@ extension LineChartView {
         let previousX = chartModel.dataX(atHorizontalFraction: 0.5)
         let changed = chartModel.updateVisibleXRange(min: min, max: max)
         if isUserInteraction, changed {
-            recordCenterVibration(from: previousX, for: isPinchingChart ? .pinch : .pan)
+            recordCenterVibration(from: previousX)
         } else if changed {
             pendingCenterVibration = nil
         }
@@ -610,7 +610,7 @@ extension LineChartView {
             let previousX = chartModel.dataX(atHorizontalFraction: 0.5)
             guard chartModel.applyVisibleXRange(range) else { return }
             if isUserInteraction {
-                recordCenterVibration(from: previousX, for: .pinch)
+                recordCenterVibration(from: previousX)
             } else {
                 pendingCenterVibration = nil
             }
@@ -780,7 +780,7 @@ extension LineChartView {
         let previousWidth = chartModel.maxX - chartModel.minX
         let previousX = chartModel.dataX(atHorizontalFraction: 0.5)
         guard let result = chartModel.translateVisibleXRange(by: dataOffset) else { return false }
-        if result.changed { recordCenterVibration(from: previousX, for: .pan) }
+        if result.changed { recordCenterVibration(from: previousX) }
         handleXRangeUpdate(changed: result.changed, previousWidth: previousWidth, isUserInteraction: true)
         return !result.hitBoundary
     }
@@ -843,12 +843,10 @@ extension LineChartView {
 
 extension LineChartView {
     /// 合并同一帧的反馈请求，端点优先。
-    /// - Parameters:
-    ///   - previousX: 更新窗口前的中线数据 X 值。
-    ///   - event: 允许普通点振动的交互选项。
-    private func recordCenterVibration(from previousX: CGFloat, for event: VibrationType) {
+    /// - Parameter previousX: 更新窗口前的中线数据 X 值。
+    private func recordCenterVibration(from previousX: CGFloat) {
         guard pendingCenterVibration != .dataLimit,
-              let feedback = chartModel.centerVibration(from: previousX, for: event) else { return }
+              let feedback = chartModel.centerVibration(from: previousX) else { return }
         pendingCenterVibration = feedback
     }
 
@@ -863,19 +861,23 @@ extension LineChartView {
         let now = CACurrentMediaTime()
         switch feedback {
         case .point:
-            guard now >= max(nextCenterVibrationTime, dataLimitVibrationEndTime) else { return }
+            guard model.vibrationType.contains(.dataPoint),
+                  now >= max(nextCenterVibrationTime, dataLimitVibrationEndTime) else { return }
             nextCenterVibrationTime = now + 0.05
             centerFeedback.impactOccurred()
             centerFeedback.prepare()
         case .dataLimit:
-            guard model.vibrationType.contains(.dataLimit), now >= dataLimitVibrationEndTime else { return }
+            let options = model.vibrationType.intersection([.dataPoint, .dataLimit])
+            guard !options.isEmpty, now >= dataLimitVibrationEndTime else { return }
+            let playsSecondImpact = options.contains([.dataPoint, .dataLimit])
             let interval = 0.10
-            dataLimitVibrationEndTime = now + interval + 0.05
+            dataLimitVibrationEndTime = now + (playsSecondImpact ? interval : 0) + 0.05
             centerFeedback.impactOccurred()
             centerFeedback.prepare()
+            guard playsSecondImpact else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + interval) { [weak self, weak model] in
                 guard let self, let model, self.window != nil, self.chartModel === model,
-                      model.hasCenterCrossLine, model.vibrationType.contains(.dataLimit) else { return }
+                      model.hasCenterCrossLine, model.vibrationType.contains([.dataPoint, .dataLimit]) else { return }
                 self.centerFeedback.impactOccurred()
             }
         }
