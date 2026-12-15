@@ -12,6 +12,10 @@ class LineChartDrawer {
 
     /// 气泡的绘制结果放在独立画布上，使它能越出图表边界。
     private var centerTooltipView: UIView?
+    /// 记录上一帧的开关状态，区分单击切换与中线经过 Gap。
+    private var wasCenterTooltipEnabled = false
+    /// 只有本帧实际绘制了气泡，画布才应可见。
+    private var didDrawCenterTooltip = false
 
     /// 本轮绘制使用的图表模型，由 draw 更新。各绘制步骤从这里取样式、坐标范围与处理好的数据。
     var chartModel = ChartModel()
@@ -1082,7 +1086,8 @@ extension LineChartDrawer {
     ///   - linePath: 本帧实际绘制的曲线路径，nil 时无法查找中线交点。
     ///   - ctx: 本帧的 Core Graphics 绘图上下文，使用图层本地坐标。
     private func drawSelection(on linePath: CGPath?, ctx: CGContext) {
-        centerTooltipView?.isHidden = true
+        didDrawCenterTooltip = false
+        defer { updateCenterTooltipVisibility() }
         if chartModel.hasCenterCrossLine {
             guard let linePath else { return }
             drawCenterIntersection(on: linePath, ctx: ctx)
@@ -1407,17 +1412,57 @@ extension LineChartDrawer {
         if centerTooltipView == nil {
             canvas.isUserInteractionEnabled = false
             canvas.isAccessibilityElement = true
+            canvas.alpha = 0
             chartView.addSubview(canvas)
             centerTooltipView = canvas
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        canvas.frame = canvasFrame
+        // 画布包含阴影留白，缩放中心取实际箭头尖端。动画中直接更新位置，避免跟随曲线时产生滞后。
+        canvas.bounds = CGRect(origin: .zero, size: canvasFrame.size)
+        canvas.layer.anchorPoint = CGPoint(
+            x: (tip.x - canvasFrame.minX) / canvasFrame.width,
+            y: (tip.y - canvasFrame.minY) / canvasFrame.height
+        )
+        canvas.layer.position = tip
         canvas.layer.contentsScale = contents.scale
         canvas.layer.contents = contents.cgImage
         canvas.accessibilityLabel = [detail.yText.string, detail.xText.string].joined(separator: ", ")
-        canvas.isHidden = false
+        didDrawCenterTooltip = true
         CATransaction.commit()
+    }
+
+    /// 只在可见性变化时过渡。单击从箭头处弹出或收起，经过 Gap 只做淡入淡出。
+    private func updateCenterTooltipVisibility() {
+        let enabled = chartModel.hasCenterCrossLine && chartModel.showsCenterTooltip
+        let toggled = enabled != wasCenterTooltipEnabled
+        wasCenterTooltipEnabled = enabled
+        let visible = didDrawCenterTooltip
+        let alpha: CGFloat = visible ? 1 : 0
+        guard let canvas = centerTooltipView, canvas.alpha != alpha else { return }
+
+        canvas.accessibilityElementsHidden = !visible
+        let scale = toggled && !UIAccessibility.isReduceMotionEnabled
+        let collapsed = CGAffineTransform(scaleX: 0.6, y: 0.6)
+        let options: UIView.AnimationOptions = [.beginFromCurrentState, .allowUserInteraction]
+        if visible && scale {
+            // 快速连点时从正在播放的收起动画接续，首次弹出才设置初始比例。
+            if canvas.layer.animationKeys()?.isEmpty != false {
+                canvas.transform = collapsed
+            }
+            UIView.animate(
+                withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.78,
+                initialSpringVelocity: 0.5, options: options
+            ) {
+                canvas.transform = .identity
+                canvas.alpha = 1
+            }
+        } else {
+            UIView.animate(withDuration: scale ? 0.2 : 0.15, delay: 0, options: options) {
+                canvas.transform = scale ? collapsed : .identity
+                canvas.alpha = alpha
+            }
+        }
     }
 
     /// 使用一条轮廓绘制圆角背景和下方箭头，阴影沿同一轮廓绘制。
