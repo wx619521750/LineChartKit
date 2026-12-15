@@ -131,15 +131,17 @@ import UIKit
     /// 图表配置和数据。替换模型时重新处理数据，原地修改数据后可调用 reloadData。
     public var chartModel = ChartModel(){
         didSet{
-            if oldValue !== chartModel { lastReportedState = nil }
+            if oldValue !== chartModel {
+                lastReportedState = nil
+                centerFeedback = nil
+            }
             dealData()
         }
     }
-    /// 共用触觉发生器，每个绘制帧最多播放一种中线反馈。
-    private lazy var centerFeedback = UIImpactFeedbackGenerator(style: .light)
+    /// 中线振动开启且视图在窗口内时预热，离开窗口后释放。
+    private var centerFeedback: ChartHapticFeedback?
+    /// 每帧合并跨点事件，优先保留端点反馈。
     private var pendingCenterVibration: CenterVibration?
-    private var nextCenterVibrationTime: CFTimeInterval = 0
-    private var dataLimitVibrationEndTime: CFTimeInterval = 0
 
     /// 捏合开始时的触点与 X 轴范围，作为整段缩放的固定基准。
     private var pinchStart = (location: CGPoint.zero, minX: CGFloat.zero, maxX: CGFloat.zero)
@@ -237,6 +239,12 @@ import UIKit
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// 图表进入窗口时提前准备触觉反馈，离开时清除待播放事件并释放引擎。
+    public override func didMoveToWindow() {
+        super.didMoveToWindow()
+        updateCenterFeedback()
+    }
+
     /// 视图释放时使 CADisplayLink 失效并清理动画状态。
     deinit {
         stopHorizontalMotion()
@@ -304,6 +312,7 @@ extension LineChartView {
         pendingCenterVibration = nil
         if rangeTransition != nil { stopHorizontalMotion() }
         chartModel.prepareLoadedData()
+        updateCenterFeedback()
         setNeedsDisplay()
     }
 
@@ -313,6 +322,7 @@ extension LineChartView {
             isPinching: isPinchingChart,
             allowsCenterSelection: hasValidPlotSize
         )
+        updateCenterFeedback()
         playPendingCenterVibration()
         notifyDrawingState()
     }
@@ -850,36 +860,22 @@ extension LineChartView {
         pendingCenterVibration = feedback
     }
 
+    /// 模型可在入窗后配置或原地修改，仅在需要振动时创建反馈对象。
+    private func updateCenterFeedback() {
+        guard window != nil, chartModel.hasCenterCrossLine, !chartModel.vibrationType.isEmpty else {
+            pendingCenterVibration = nil
+            centerFeedback = nil
+            return
+        }
+        if centerFeedback == nil { centerFeedback = ChartHapticFeedback() }
+        centerFeedback?.prepare(options: chartModel.vibrationType)
+    }
+
     /// 在绘制帧播放待反馈事件，快速跨过多个点只振动一次。
     private func playPendingCenterVibration() {
         guard let feedback = pendingCenterVibration else { return }
         pendingCenterVibration = nil
-        let model = chartModel
-        guard window != nil, hasValidPlotSize, model.hasCenterCrossLine,
-              !model.vibrationType.isEmpty, !model.isCenterInDataGap else { return }
-
-        let now = CACurrentMediaTime()
-        switch feedback {
-        case .point:
-            guard model.vibrationType.contains(.dataPoint),
-                  now >= max(nextCenterVibrationTime, dataLimitVibrationEndTime) else { return }
-            nextCenterVibrationTime = now + 0.05
-            centerFeedback.impactOccurred()
-            centerFeedback.prepare()
-        case .dataLimit:
-            let options = model.vibrationType.intersection([.dataPoint, .dataLimit])
-            guard !options.isEmpty, now >= dataLimitVibrationEndTime else { return }
-            let playsSecondImpact = options.contains([.dataPoint, .dataLimit])
-            let interval = 0.10
-            dataLimitVibrationEndTime = now + (playsSecondImpact ? interval : 0) + 0.05
-            centerFeedback.impactOccurred()
-            centerFeedback.prepare()
-            guard playsSecondImpact else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + interval) { [weak self, weak model] in
-                guard let self, let model, self.window != nil, self.chartModel === model,
-                      model.hasCenterCrossLine, model.vibrationType.contains([.dataPoint, .dataLimit]) else { return }
-                self.centerFeedback.impactOccurred()
-            }
-        }
+        guard hasValidPlotSize, !chartModel.isCenterInDataGap else { return }
+        centerFeedback?.play(feedback)
     }
 }
