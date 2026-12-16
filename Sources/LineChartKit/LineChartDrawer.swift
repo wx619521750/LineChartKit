@@ -1638,7 +1638,7 @@ extension LineChartDrawer {
         }
     }
 
-    /// 浮动标签按配置贴在所属区间的左侧或右侧，优先避让日期或年份边界。
+    /// 浮动日期以文字中点对齐刻度，以含内边距的外沿吸附到横轴边界，优先避让相邻标签。
     /// - Parameters:
     ///   - ticks: 本帧实际用于底轴标签的刻度数据 X 值。
     ///   - labelBottom: 主刻度文字的底部 Y 坐标，用于定位下一行浮动标签。
@@ -1668,7 +1668,7 @@ extension LineChartDrawer {
         guard var period = calendar.dateInterval(of: component, for: Date(timeIntervalSince1970: leftX))
         else { return }
 
-        var anchors: [(date: Date, x: CGFloat)] = []
+        var labels: [(x: CGFloat, text: NSAttributedString, halfWidth: CGFloat)] = []
         while period.start.timeIntervalSince1970 <= rightX {
             let boundary = CGFloat(period.start.timeIntervalSince1970)
             let end = CGFloat(period.end.timeIntervalSince1970)
@@ -1677,42 +1677,48 @@ extension LineChartDrawer {
                let tick = ticks.filter({ $0 >= boundary && $0 < end && $0 <= rightX }).min() {
                 anchor = tick
             }
-            anchors.append((period.start, anchor))
+            let text = chartView.delegate?.lineChartViewBottomAxisFlowDateFormatStr?(
+                chartView: chartView, x: boundary, mode: chartModel.dateMode, color: color, font: font
+            ) ?? NSAttributedString(
+                string: LineChartDateFormatter.string(from: boundary, format: component == .day ? "yyyy/MM/dd" : "yyyy"),
+                attributes: [.font: font, .foregroundColor: color]
+            )
+            let x = rect.minX + (anchor - chartModel.minX) / unitsPerPoint
+            labels.append((x, text, text.size().width * 0.5))
             guard end <= rightX, let next = calendar.dateInterval(of: component, for: period.end),
                   next.start > period.start else { break }
             period = next
         }
 
-        for index in anchors.indices {
-            let anchor = anchors[index]
-            let startX = rect.minX + (anchor.x - chartModel.minX) / unitsPerPoint
-            let clipLeft = max(axisLeft, startX)
-            let nextIndex = index + 1
-            let nextBoundaryX = nextIndex < anchors.count
-                ? rect.minX + (anchors[nextIndex].x - chartModel.minX) / unitsPerPoint
-                : nil
-            let clipRight = min(nextBoundaryX ?? axisRight, axisRight)
-            guard clipLeft < clipRight else { continue }
-            let timestamp = anchor.date.timeIntervalSince1970
-            let text = chartView.delegate?.lineChartViewBottomAxisFlowDateFormatStr?(
-                chartView: chartView, x: timestamp, mode: chartModel.dateMode, color: color, font: font
-            ) ?? NSAttributedString(
-                string: LineChartDateFormatter.string(from: timestamp, format: component == .day ? "yyyy/MM/dd" : "yyyy"),
-                attributes: [.font: font, .foregroundColor: color]
-            )
-            let labelWidth = ceil(text.size().width + padding.left + padding.right)
-            let labelX: CGFloat
-            switch chartModel.bottomAxisFlowDateDirection {
-            case .fromLeft:
-                labelX = nextBoundaryX.map { max(startX, min(clipLeft, $0 - labelWidth)) } ?? clipLeft
-            case .fromRight:
-                let preferredX = max(startX, clipRight - labelWidth)
-                labelX = nextBoundaryX.map { min(preferredX, $0 - labelWidth) } ?? preferredX
+        // 被推出的部分裁剪在横轴范围内，避免进入非全宽模式的两侧留白。
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.clip(to: CGRect(x: axisLeft, y: y, width: axisRight - axisLeft, height: layer.bounds.height - y))
+
+        // 先放置推入的标签，再用它的实际边缘限制相邻标签，兼容不同宽度的富文本。
+        let fromLeft = chartModel.bottomAxisFlowDateDirection == .fromLeft
+        var availableEdge = fromLeft ? CGFloat.infinity : -CGFloat.infinity
+        for step in labels.indices {
+            let index = fromLeft ? labels.count - 1 - step : step
+            let label = labels[index]
+            let centerX: CGFloat
+            if fromLeft {
+                let preferred = max(axisLeft + padding.left + label.halfWidth, label.x)
+                centerX = min(preferred, availableEdge - label.halfWidth - padding.right)
+                availableEdge = centerX - label.halfWidth - padding.left
+            } else {
+                let anchor = index + 1 < labels.count ? labels[index + 1].x : axisRight
+                let preferred = min(axisRight - padding.right - label.halfWidth, anchor)
+                centerX = max(preferred, availableEdge + label.halfWidth + padding.left)
+                availableEdge = centerX + label.halfWidth + padding.right
             }
-            ctx.saveGState()
-            ctx.clip(to: CGRect(x: clipLeft, y: y, width: clipRight - clipLeft, height: layer.bounds.height - y))
-            drawAttributedText(text, point: CGPoint(x: labelX, y: y), anchor: .minxminy, padding: padding, backgroundColor: backgroundColor, radius: radius, ctx: ctx)
-            ctx.restoreGState()
+
+            // centerxminy 居中的是含内边距的背景，补偿左右内边距差使文字中点落在锚点上。
+            let x = centerX + (padding.right - padding.left) * 0.5
+            drawAttributedText(
+                label.text, point: CGPoint(x: x, y: y), anchor: .centerxminy,
+                padding: padding, backgroundColor: backgroundColor, radius: radius, ctx: ctx
+            )
         }
     }
 
