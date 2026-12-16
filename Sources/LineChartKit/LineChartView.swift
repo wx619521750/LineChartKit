@@ -8,6 +8,12 @@
 import UIKit
 
 @objc public protocol LineChartViewDelegate:NSObjectProtocol{
+    /// 平移手势进入 began 时通知一次，包括从详情框开始的拖动。
+    /// - Parameter chartView: 识别到平移手势的图表视图。
+    @objc optional func lineChartViewPanBegan(chartView: LineChartView)
+    /// 捏合缩放手势进入 began 时通知一次。
+    /// - Parameter chartView: 识别到捏合手势的图表视图。
+    @objc optional func lineChartViewPinchBegan(chartView: LineChartView)
     /// 首次绘制及日期模式变化时，报告当前 mode。
     /// - Parameters:
     ///   - chartView: 发起调用的图表视图。
@@ -650,6 +656,7 @@ extension LineChartView {
         switch gesture.state {
         case .began:
             beginPan(gesture)
+            delegate?.lineChartViewPanBegan?(chartView: self)
         case .changed:
             changePan(gesture)
         case .ended:
@@ -717,6 +724,7 @@ extension LineChartView {
         switch gesture.state {
         case .began:
             beginPinch(gesture)
+            delegate?.lineChartViewPinchBegan?(chartView: self)
         case .changed:
             changePinch(gesture)
         case .ended:
