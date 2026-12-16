@@ -1611,6 +1611,10 @@ extension LineChartDrawer {
             showsFlowDate = false
         }
 
+        // 只限制横向范围，保留底轴下方的文字和两侧部分可见的刻度。
+        let axis = chartModel.horizontalAxisFullFrame ? layer.bounds : chartContentRect
+        ctx.saveGState()
+        ctx.clip(to: CGRect(x: axis.minX, y: layer.bounds.minY, width: axis.width, height: layer.bounds.height))
         for label in labels {
             let x = ptPointFromPoint(point: .init(x: label.value, y: 0)).x
             let text = axisGraduationText(
@@ -1633,6 +1637,7 @@ extension LineChartDrawer {
             addBottomGraduation(atX: x, bottomY: bottomY, ctx: ctx)
         }
         ctx.strokePath()
+        ctx.restoreGState()
         if showsFlowDate {
             drawBottomAxisFlowDate(ticks: labels.map(\.value), below: labelY + labelHeight, ctx: ctx)
         }
@@ -2751,10 +2756,15 @@ extension LineChartDrawer{
         }
 
         var result: [TimeInterval] = []
+        // 左右各保留一个相邻刻度，越出控件的部分由系统裁剪。
+        if let previous = calendar.date(byAdding: step.calendarComponent, value: -step.value, to: date) {
+            result.append(previous.timeIntervalSince1970)
+        }
         while date <= endDate {
             result.append(date.timeIntervalSince1970)
             date = calendar.date(byAdding: step.calendarComponent, value: step.value, to: date)!
         }
+        result.append(date.timeIntervalSince1970)
 
         return result
     }
