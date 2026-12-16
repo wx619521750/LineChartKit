@@ -2867,7 +2867,11 @@ private extension CGPath {
                 let fraction = (x - start.x) / (end.x - start.x)
                 y = start.y + fraction * (end.y - start.y)
             }
-            if visibleY.contains(y) { intersection = y }
+            // 边界上的贝塞尔交点可能因浮点误差轻微越界，容差内接纳并限幅，避免圆点闪烁。
+            if y >= visibleY.lowerBound - tolerance,
+               y <= visibleY.upperBound + tolerance {
+                intersection = min(max(y, visibleY.lowerBound), visibleY.upperBound)
+            }
         }
         return intersection
     }
