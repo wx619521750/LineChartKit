@@ -1115,13 +1115,45 @@ extension LineChartDrawer {
         }
 
         guard let y = linePath.intersectionY(atX: rect.midX, within: rect.minY...rect.maxY) else { return }
-        let yFraction = (rect.maxY - y) / rect.height
-        let dataY = chartModel.minY + yFraction * (chartModel.maxY - chartModel.minY)
+        let dataY = selectionDataY(at: y, in: rect)
         let item = chartModel.markedPointToDraw
         drawSelectedPoint(
             item, at: CGPoint(x: rect.midX, y: y), dataX: centerX, dataY: dataY,
             style: item?.style ?? .selectionLittleCircle, ctx: ctx
         )
+    }
+
+    /// 将交点反算为数据值，仅修正坐标变换产生的机器舍入误差。
+    /// - Parameters:
+    ///   - y: 交点在图层本地坐标中的 Y 值，单位为点。
+    ///   - rect: 本帧绘图区，要求高度大于零。
+    /// - Returns: 对齐到数值误差范围内最近模型边界的数据值；不修改色带的开闭规则。
+    private func selectionDataY(at y: CGFloat, in rect: CGRect) -> Double {
+        let minY = Double(chartModel.minY)
+        let maxY = Double(chartModel.maxY)
+        let span = maxY - minY
+        let value = minY + Double((rect.maxY - y) / rect.height) * span
+        guard value.isFinite, span.isFinite else { return value }
+
+        // 容差由数据尺度和机器精度决定，与像素吸附距离及显示小数位无关。
+        let scale = max(abs(minY), abs(maxY), abs(span))
+        let tolerance = scale * Double.ulpOfOne * 8
+        var result = value
+        var nearestDistance = Double.infinity
+        func consider(_ boundary: Double) {
+            let distance = abs(value - boundary)
+            if boundary.isFinite, distance <= tolerance, distance < nearestDistance {
+                result = boundary
+                nearestDistance = distance
+            }
+        }
+        consider(minY)
+        consider(maxY)
+        for range in chartModel.verticalColorRnages {
+            consider(Double(range.bottom))
+            consider(Double(range.top))
+        }
+        return result
     }
 
     /// 选中点样式统一决定圆点、普通详情框和浮层气泡的绘制方式。
@@ -2888,8 +2920,13 @@ private extension CGPath {
         atX x: CGFloat, from start: CGPoint, to end: CGPoint, control1: CGPoint, control2: CGPoint
     ) -> CGFloat {
         func coordinate(_ start: CGFloat, _ first: CGFloat, _ second: CGFloat, _ end: CGFloat, at t: CGFloat) -> CGFloat {
-            let u = 1 - t
-            return u * u * u * start + 3 * u * u * t * first + 3 * u * t * t * second + t * t * t * end
+            // de Casteljau 求值：常量坐标保持精确，避免多项式权重求和导致水平线抖动。
+            let a = start + (first - start) * t
+            let b = first + (second - first) * t
+            let c = second + (end - second) * t
+            let d = a + (b - a) * t
+            let e = b + (c - b) * t
+            return d + (e - d) * t
         }
 
         var lower: CGFloat = 0
