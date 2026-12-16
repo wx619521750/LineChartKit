@@ -1271,6 +1271,19 @@ public class VerticalColorRange{
     public var topColor:UIColor
     /// 色带下边界的颜色。颜色不同则在上下边界之间形成渐变。
     public var bottomColor:UIColor
+    /// 离散取色时是否包含上边界，默认不包含。
+    public var includeTop:Bool
+    /// 离散取色时是否包含下边界，默认包含。
+    public var includeBottom:Bool
+
+    /// 判断数据值是否属于此区间，用于圆点和气泡取色，不改变曲线色带的裁剪范围。
+    /// - Parameter value: 与 top、bottom 使用相同单位的数据 Y 值。
+    /// - Returns: 同时满足上下边界规则时返回 true。
+    public func contains(_ value:Double)->Bool {
+        let aboveBottom = includeBottom ? value >= Double(bottom) : value > Double(bottom)
+        let belowTop = includeTop ? value <= Double(top) : value < Double(top)
+        return aboveBottom && belowTop
+    }
 
     /// 创建以数据 Y 值定位的色带，分别保存上下边界及其颜色。
     /// - Parameters:
@@ -1278,11 +1291,16 @@ public class VerticalColorRange{
     ///   - bottom: 区域下边界的数据 Y 值。
     ///   - topColor: 色带上边界的颜色。
     ///   - bottomColor: 色带下边界的颜色。
-    public init(top: CGFloat, bottom: CGFloat, topColor: UIColor,bottomColor: UIColor) {
+    ///   - includeTop: 离散取色时是否包含上边界，默认 false。
+    ///   - includeBottom: 离散取色时是否包含下边界，默认 true。
+    public init(top: CGFloat, bottom: CGFloat, topColor: UIColor,bottomColor: UIColor,
+                includeTop: Bool = true, includeBottom: Bool = false) {
         self.top = top
         self.bottom = bottom
         self.topColor = topColor
         self.bottomColor = bottomColor
+        self.includeTop = includeTop
+        self.includeBottom = includeBottom
     }
 
 }

@@ -1154,7 +1154,7 @@ extension LineChartDrawer {
         case .circleWithPop:
             let lightStyle = UITraitCollection(userInterfaceStyle: .light)
             let valueColor = chartModel.verticalColorRnages
-                .first { $0.top > dataY && $0.bottom <= dataY }?.topColor ?? UIColor.label.resolvedColor(with: lightStyle)
+                .first { $0.contains(dataY) }?.topColor ?? UIColor.label.resolvedColor(with: lightStyle)
             let detail = selectionDetail(
                 x: dataX, y: dataY, font: item.detailFont, color: valueColor,
                 timeColor: UIColor.secondaryLabel.resolvedColor(with: lightStyle)
@@ -1199,7 +1199,7 @@ extension LineChartDrawer {
         ctx: CGContext
     ) {
         let rangeColor = chartModel.verticalColorRnages
-            .first(where: { $0.top > dataY && $0.bottom <= dataY })?
+            .first(where: { $0.contains(dataY) })?
             .topColor
         let strokeColor = rangeColor == nil ? defaultColor : .white
         let fillColor = rangeColor ?? .white
