@@ -1643,7 +1643,7 @@ extension LineChartDrawer {
         }
     }
 
-    /// 浮动日期以文字中点对齐刻度，以含内边距的外沿吸附到横轴边界，优先避让相邻标签。
+    /// 按模型给出的范围生成日期或年份，按实际富文本尺寸处理吸附与推挤。
     /// - Parameters:
     ///   - ticks: 本帧实际用于底轴标签的刻度数据 X 值。
     ///   - labelBottom: 主刻度文字的底部 Y 坐标，用于定位下一行浮动标签。
@@ -1665,9 +1665,14 @@ extension LineChartDrawer {
         let axisLeft = chartModel.horizontalAxisFullFrame ? 0 : rect.minX
         let axisRight = chartModel.horizontalAxisFullFrame ? layer.bounds.width : rect.maxX
         let unitsPerPoint = span / rect.width
-        let leftX = chartModel.minX + (axisLeft - rect.minX) * unitsPerPoint
-        let rightX = chartModel.maxX + (axisRight - rect.maxX) * unitsPerPoint
-        guard leftX.isFinite, rightX.isFinite else { return }
+        let lower = chartModel.minX + (axisLeft - rect.minX) * unitsPerPoint
+        let upper = chartModel.maxX + (axisRight - rect.maxX) * unitsPerPoint
+        guard lower.isFinite, upper.isFinite, lower <= upper,
+              let layout = chartModel.bottomAxisFlowDateLayout(in: lower...upper) else { return }
+        let leftX = layout.range.lowerBound
+        let rightX = layout.range.upperBound
+        let leftEdge = rect.minX + (leftX - chartModel.minX) / unitsPerPoint
+        let rightEdge = rect.minX + (rightX - chartModel.minX) / unitsPerPoint
 
         let calendar = Calendar.current
         guard var period = calendar.dateInterval(of: component, for: Date(timeIntervalSince1970: leftX))
@@ -1701,19 +1706,22 @@ extension LineChartDrawer {
         ctx.clip(to: CGRect(x: axisLeft, y: y, width: axisRight - axisLeft, height: layer.bounds.height - y))
 
         // 先放置推入的标签，再用它的实际边缘限制相邻标签，兼容不同宽度的富文本。
-        let fromLeft = chartModel.bottomAxisFlowDateDirection == .fromLeft
+        let fromLeft = layout.direction == .fromLeft
         var availableEdge = fromLeft ? CGFloat.infinity : -CGFloat.infinity
         for step in labels.indices {
             let index = fromLeft ? labels.count - 1 - step : step
             let label = labels[index]
             let centerX: CGFloat
-            if fromLeft {
-                let preferred = max(axisLeft + padding.left + label.halfWidth, label.x)
+            switch layout.direction {
+            case nil:
+                centerX = label.x
+            case .fromLeft:
+                let preferred = max(leftEdge + padding.left + label.halfWidth, label.x)
                 centerX = min(preferred, availableEdge - label.halfWidth - padding.right)
                 availableEdge = centerX - label.halfWidth - padding.left
-            } else {
-                let anchor = index + 1 < labels.count ? labels[index + 1].x : axisRight
-                let preferred = min(axisRight - padding.right - label.halfWidth, anchor)
+            case .fromRight:
+                let anchor = index + 1 < labels.count ? labels[index + 1].x : rightEdge
+                let preferred = min(rightEdge - padding.right - label.halfWidth, anchor)
                 centerX = max(preferred, availableEdge + label.halfWidth + padding.left)
                 availableEdge = centerX + label.halfWidth + padding.right
             }

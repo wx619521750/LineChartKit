@@ -61,8 +61,8 @@ import UIKit
     /// 日期刻度下方的浮动标签。使用 .bottom 启用，offset 为与主刻度文字之间的间距。
     /// 小时和日视图显示日期，周、月和年视图显示年份。
     public var bottomAxisFlowDateStyel:AxisLabelStyle = .none
-    /// 浮动日期或年份标签的推入方向。
-    public var bottomAxisFlowDateDirection: BottomAxisFlowDateDirection = .fromLeft
+    /// 浮动日期或年份的避让规则，默认贴横轴左边界并由后一个标签推开。
+    public var bottomAxisFlowDateAvoidance: BottomAxisFlowDateAvoidance = .boundarAndData(.fromLeft)
     /// 左侧 Y 轴范围的端点标签样式，当前绘制器尚未绘制这组标签。
     public var leftAxisMaxMinStyel:AxisLabelStyle = .none
     /// 右侧 Y 轴窗口上下界的标签样式。它表示坐标轴边界值，与绘制点的最值标签是两套配置。
@@ -784,6 +784,26 @@ extension ChartModel {
         }?.mode ?? dateMode
     }
 
+    /// 解析浮动日期的时间范围和吸附方向。方向为空时按实际时间绘制。
+    /// - Parameter axis: 横轴两端对应的时间范围，已包含全宽模式的留白。
+    /// - Returns: 需要显示的时间范围和方向。要求避让数据且当前没有数据区间时返回 nil。
+    func bottomAxisFlowDateLayout(in axis: ClosedRange<CGFloat>) -> (range: ClosedRange<CGFloat>, direction: BottomAxisFlowDateDirection?)? {
+        switch bottomAxisFlowDateAvoidance {
+        case .none:
+            return (axis, nil)
+        case .boundary(let direction):
+            return (axis, direction)
+        case .boundarAndData(let direction):
+            let points = lineModel.points
+            guard let first = points.first(where: { $0.dataType == .data }),
+                  let last = points.last(where: { $0.dataType == .data }) else { return nil }
+            let lower = max(axis.lowerBound, CGFloat(first.x))
+            let upper = min(axis.upperBound, CGFloat(last.x))
+            guard lower <= upper else { return nil }
+            return (lower...upper, direction)
+        }
+    }
+
     /// 返回有界策略的原始边界。无限制或数据边界不可用时返回 nil。
     private func xRangeBounds() -> (min: CGFloat, max: CGFloat)? {
         switch XRangeType {
@@ -1382,6 +1402,16 @@ public enum AxisLabelStyle {
             return .zero
         }
     }
+}
+
+/// 底轴浮动日期和年份的定位及避让规则。
+public enum BottomAxisFlowDateAvoidance {
+    /// 文字中点跟随日期或年份的实际刻度，不吸附也不推挤。
+    case none
+    /// 按 horizontalAxisFullFrame 确定横轴边界，沿指定方向吸附和推挤。
+    case boundary(BottomAxisFlowDateDirection)
+    /// 在横轴与原始数据首尾范围的交集内吸附，内部 Gap 不影响边界。
+    case boundarAndData(BottomAxisFlowDateDirection)
 }
 
 /// 浮动日期或年份标签在底轴上的吸附方向。
